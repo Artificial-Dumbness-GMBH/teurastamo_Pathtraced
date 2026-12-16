@@ -84,12 +84,12 @@ fn intersect_aabb(ro: vec3<f32>, inv_rd: vec3<f32>, bmin: vec3<f32>, bmax: vec3<
 fn trace_scene(ro: vec3<f32>, rd: vec3<f32>, max_dist: f32) -> HitInfo {
     var best = HitInfo(max_dist, vec3<f32>(0.0, 1.0, 0.0), -1);
 
-    // Analytische Bodenebene y = 0.0 (spart 256 Gras-AABBs fuer doppelte RT-Performance!)
+    // Analytische Bodenebene y = 0.0 (bis Highway & Berge)
     if (rd.y < -1e-5 && ro.y > 0.001) {
         let tg = -ro.y / rd.y;
         if (tg > 0.001 && tg < best.t) {
             let gp = ro + rd * tg;
-            if (abs(gp.x) <= 52.0 && abs(gp.z) <= 52.0) {
+            if (abs(gp.x) <= 145.0 && abs(gp.z) <= 145.0) {
                 best.t = tg;
                 best.normal = vec3<f32>(0.0, 1.0, 0.0);
                 best.box_idx = -2;
@@ -287,26 +287,26 @@ fn eval_clinic_point_lights(
     metallic: f32,
 ) -> vec3<f32> {
     let positions = array<vec3<f32>, 4>(
-        vec3<f32>(0.0, 3.7, -8.0),
-        vec3<f32>(0.0, 3.7, -10.7),
-        vec3<f32>(-5.0, 3.7, -14.8),
-        vec3<f32>(5.0, 3.7, -14.8),
+        vec3<f32>(0.0, 4.7, -11.2),
+        vec3<f32>(0.0, 4.7, -16.5),
+        vec3<f32>(-8.0, 4.7, -23.2),
+        vec3<f32>(8.0, 4.7, -23.2),
     );
     let colors = array<vec3<f32>, 4>(
-        vec3<f32>(1.0, 0.90, 0.74) * 1.9,
-        vec3<f32>(1.0, 0.92, 0.80) * 1.35,
-        vec3<f32>(0.96, 0.98, 1.0) * 2.3,
-        vec3<f32>(0.76, 0.88, 1.0) * 1.15,
+        vec3<f32>(1.0, 0.90, 0.74) * 2.6,
+        vec3<f32>(1.0, 0.92, 0.80) * 1.9,
+        vec3<f32>(0.96, 0.98, 1.0) * 3.2,
+        vec3<f32>(0.76, 0.88, 1.0) * 1.8,
     );
     var acc = vec3<f32>(0.0);
     for (var i = 0; i < 4; i = i + 1) {
         let to_l = positions[i] - hit_p;
         let dist2 = dot(to_l, to_l);
-        if (dist2 < 140.0) {
+        if (dist2 < 260.0) {
             let dist = sqrt(dist2);
             let ldir = to_l / max(dist, 1e-4);
             if (dot(n_geo, ldir) > 0.0 && dot(n, ldir) > 0.0 && !occluded(hit_p + n_geo * 0.004, ldir, dist - 0.05)) {
-                let atten = 1.0 / (1.0 + 0.35 * dist2);
+                let atten = 1.0 / (1.0 + 0.18 * dist2);
                 acc += colors[i] * atten * eval_pbr_direct(n, v, ldir, albedo, roughness, metallic);
             }
         }
@@ -328,7 +328,7 @@ fn eval_direct_sun(
     let tag = clamp(params.sun_dir.w, 0.0, 1.0);
     let jitter_sun = normalize(sun_dir + random_in_unit_sphere(rng) * 0.012);
     if (dot(n_geo, jitter_sun) > 0.0 && dot(n, jitter_sun) > 0.0 && sun_dir.y > -0.05) {
-        if (!occluded(hit_p + n_geo * 0.004, jitter_sun, 250.0)) {
+        if (!occluded(hit_p + n_geo * 0.004, jitter_sun, 360.0)) {
             let sun_col = mix(vec3<f32>(1.0, 0.55, 0.28), vec3<f32>(1.0, 0.96, 0.88), clamp(sun_dir.y * 2.5, 0.0, 1.0));
             return sun_col * (2.35 * tag) * eval_pbr_direct(n, v, jitter_sun, albedo, roughness, metallic);
         }
@@ -569,7 +569,7 @@ fn trace_realtime(@builtin(global_invocation_id) gid: vec3<u32>) {
     let near_z = params.jitter_and_planes.z;
     let far_z = params.jitter_and_planes.w;
     let hit_t = sample_res.w;
-    let world_p = select(ro + rd * 200.0, ro + rd * hit_t, hit_t > 0.0);
+    let world_p = select(ro + rd * 320.0, ro + rd * hit_t, hit_t > 0.0);
 
     var depth_ndc = 1.0;
     if (hit_t > 0.0) {
@@ -586,17 +586,8 @@ fn trace_realtime(@builtin(global_invocation_id) gid: vec3<u32>) {
         mv = prev_uv - cur_uv;
     }
 
-    // Leichtes internes temporales Denoising im PT-Modus (mit Bewegungserkennung)
+    // Rohes HDR-Sample an den GPU-Denoiser (denoiser.wgsl) weitergeben
     var out_hdr = sample_res.rgb;
-    if (mode == 2u && params.counts.y == 0u) {
-        let prev = accum_buf[pixel_idx];
-        let motion_px = length(mv * vec2<f32>(f32(w), f32(h)));
-        let depth_diff = abs(prev.w - depth_ndc);
-        if (motion_px < 1.2 && depth_diff < 0.025) {
-            let blend = 0.28;
-            out_hdr = mix(prev.rgb, out_hdr, blend);
-        }
-    }
     accum_buf[pixel_idx] = vec4<f32>(out_hdr, depth_ndc);
 
     // Fireflies begrenzen fuer sauberes HDR-Upscaling

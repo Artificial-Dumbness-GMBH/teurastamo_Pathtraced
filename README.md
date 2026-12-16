@@ -23,23 +23,26 @@ Es kommen nur neue Dateien dazu.
 - **M3:** Live-Synchronisation (`sync.rs`) aller belegten Zwinger inkl. anatomischer prozeduraler
   3D-Tiere (5 Arten: Hund, Katze, Schwein, Schaf, Kaninchen) mit `name.hashCode() % 360` HSB-Farbgebung,
   Ray-AABB-Klickauswahl auf Zwingerhaeuser, Auswahlrahmen und Tastatur-Befehle (`N`, `X`, `T`, `Space`, `U`, `1-8`).
-- **M4:** Lebensgrosses, begehbares **Tierheim- & Klinikgebaeude mit integriertem hinterem Schlachthaus**
-  (`20 × 4,2 × 12 m` auf `21,4 × 13,4 m`-Fundament: Rezeption, Wartebereich, Flur, hochdetailliertes
-  **Behandlungszimmer** mit hydraulischem OP-Tisch, Mayo-Tablett, OP-Leuchte, Infusionsstaender,
-  EKG-Monitor samt Puls-LED, Roentgen-Leuchtkasten, Medikamentenwagen, Laborzeile & Tierwaage sowie
-  hinterem **Schlachthausraum** mit Schiebetuer, Warnleuchte, drehendem Abluftventilator, 8 schwingenden
-  Haken + 1:1 synchronisierten Lagerboxen, Zerlegetisch, Messerblock, Schlauchrolle und 3-Boeden-Regalen),
-  lebendiger Aussenanlage (8 Zwinger mit Auslaufgehegen, Tierheim-Transporter, Futterlagerschuppen,
-  Hofbrunnen, Picknickbank, 14 Wind-animierte Baeume), menschliche **NPCs & Tiere** (`figuren.rs`,
-  `animationen.rs`), GPU-Instancing ueber geteiltes Einheits-Mesh, prozedurale **256×256-PBR-Texturen**
-  (`texturen.rs`), PBR-Post-Processing (`ACES`, `Bloom::NATURAL`, `4x MSAA`, `4-Cascade Shadows`,
-  `DistanceFog`), interaktives **Grafik-Menue (`F1`)**, **HUD** (`hud.rs`) und **WGSL-Himmelshader**.
+- **M4:** Riesiges, begehbares **Tierheim- & Klinikgebaeude mit integriertem hinterem Schlachthaus**
+  (`32 × 5,2 × 20 m` auf `34 × 21,6 m`-Fundament: weites Foyer mit Rezeption & Wartebereich, breiter
+  Flur, grosses **Behandlungszimmer** mit 2 hydraulischen OP-Tischen, Mayo-Tablett, OP-Leuchten,
+  Infusionsstaender, EKG-Monitor samt Puls-LED, Roentgen-Leuchtkasten, Medikamentenwagen, langer
+  Laborzeile & Tierwaage sowie grossem hinteren **Schlachthausraum** mit Stahlschiebetuer, Warnleuchte,
+  drehendem Abluftventilator, 8 schwingenden Haken + 1:1 synchronisierten Lagerboxen, 2 Zerlegetischen,
+  Messerblock, Kuehlhaustuer, Schlauchrolle und 4 Industrieregalen), weitlaeufige Aussenanlage
+  (8 groessere Zwinger mit Auslaeufen, Tierheim-Transporter, Futterlagerschuppen, grosser Hofbrunnen,
+  Picknickbaenke, Pausenpavillon, Agility-Parcours, 18 Wind-animierte Baeume) plus vierspuriger
+  **Highway mit animierten Fahrzeugen** und **Bergkette** im Hintergrund, menschliche **NPCs,
+  Patrick Kapustochka** (tanzender Meme-Hase samt Kohlkopf) & schlagbare Tiere (`figuren.rs`,
+  `animationen.rs`), GPU-Instancing, prozedurale **256×256-PBR-Texturen** (`texturen.rs`),
+  `ACES`/`Bloom::NATURAL`/`4x MSAA`/`DistanceFog` sowie **Grafik-Menue (`F1`)** und **HUD**.
 - **M5:** Echtzeit-**Raytracing** und **Pathtracing** (`rt_renderer.rs` + `assets/shader/rt_realtime.wgsl`,
-  Taste `R`, inkl. analytischer Bodenebene im Shader fuer hoehere Performance) auf nativem DX12 mit
-  dynamischer Unterstuetzung fuer **AMD FSR 3.1.6**, **AMD FSR 4.1.1** und **Intel XeSS 2.0**
-  (`native_upscaler.rs`, Taste `G`/`H`, automatischer WGSL-TSR-Fallback über `assets/shader/upscaler.wgsl`),
-  GPU-Compute-**Pathtracing-Fotomodus** bis 256 Samples/Pixel (Taste `F`, PPM-Export mit `P`) sowie
-  **Tag-/Nacht-Zyklus** (Taste `L`).
+  Taste `R`) mit vollstaendigem **Cook-Torrance-GGX-PBR** (Schlick-Fresnel, GGX-Importance-Sampling,
+  prozedurale Mikro-Normalen), dynamischen RT-Proxies (`RtFigurProxy`) fuer Menschen, Tiere &
+  Autobahn-Fahrzeuge, mehrstufigem **GPU-Denoiser** (`assets/shader/denoiser.wgsl`, Temporal
+  Reprojection + 2-Pass Edge-Aware À-Trous, Taste `F3`), analytischer Bodenebene auf nativem DX12 mit
+  **AMD FSR 3.1.6**, **AMD FSR 4.1.1** und **Intel XeSS 2.0** (`native_upscaler.rs`, Taste `G`/`H`),
+  GPU-Compute-**Pathtracing-Fotomodus** bis 256 Samples/Pixel (Taste `F`/`P`) & **Tag-/Nacht-Zyklus** (`L`).
 
 ## Projektstruktur
 
@@ -59,9 +62,10 @@ teurastamo_Pathtraced/
 └── client-bevy/                                Bevy-Client (Schicht 3, Rust)
     ├── Cargo.toml                              bevy 0.20.1 (3d + ui), serde, serde_json
     ├── assets/shader/
+    │   ├── denoiser.wgsl                       Temporal Reprojection + 2-Pass Edge-Aware A-Trous
     │   ├── himmel.wgsl                         Himmel-Gradient, Wolken & volumetrischer Nebel
-    │   ├── pathtracer.wgsl                     Fotomodus-Pathtracer (256 spp)
-    │   ├── rt_realtime.wgsl                    Echtzeit-Raytracing/-Pathtracing + Motion Vectors
+    │   ├── pathtracer.wgsl                     Fotomodus-Pathtracer (256 spp, Cook-Torrance GGX)
+    │   ├── rt_realtime.wgsl                    Echtzeit-RT/PT (GGX-PBR + Motion Vectors)
     │   └── upscaler.wgsl                       WGSL-TSR & HDR->ACES-Tonemapping
     └── src/
         ├── main.rs                             Bevy-App (DX12) & Plugin-Registrierung
@@ -116,6 +120,7 @@ Client alle zwei Sekunden erneut zu verbinden.
 | `W` `A` `S` `D` | Ueber den Hof und durch das Praxisgebaeude laufen |
 | `Shift` | Schneller bewegen |
 | `PageUp` / `PageDown` / Mausrad | Kamerahoehe anpassen |
+| `K` / Linksklick (gesperrt) | Naechstes Tier / Patrick Kapustochka im Blickfeld schlagen (*BONK!*) |
 | `V` | Zwischen Augenhoehe (1,65 m) und Uebersicht (7,5 m) wechseln |
 | `Esc` | Mauszeiger wieder freigeben |
 | `1`–`8` | Zwingerplatz 1–8 direkt auswaehlen |
@@ -126,6 +131,7 @@ Client alle zwei Sekunden erneut zu verbinden.
 | `U` | Letzte Behandlung rueckgaengig machen |
 | `L` | Tag / Nacht / automatischen Tageszyklus umschalten |
 | `R` | Rendermodus wechseln: `Raster` → `Echtzeit-RT` → `Echtzeit-PT` |
+| `F3` | Echtzeit-RT/PT GPU-Denoiser (`denoiser.wgsl`) ein-/ausschalten |
 | `G` | Upscaler wechseln: `Aus (Nativ)` → `FSR 3.1.6` → `FSR 4.1.1` → `XeSS 2.0` |
 | `H` | Upscaling-Qualitaet wechseln: `Quality` → `Balanced` → `Performance` → `NativeAA` |
 | `F1` | Grafik- & PBR-Einstellungsmenue oeffnen / schliessen |

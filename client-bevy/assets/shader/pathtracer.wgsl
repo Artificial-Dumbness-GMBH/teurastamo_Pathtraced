@@ -84,7 +84,7 @@ fn trace_scene(ro: vec3<f32>, rd: vec3<f32>, max_dist: f32) -> HitInfo {
         let tg = -ro.y / rd.y;
         if (tg > 0.001 && tg < best.t) {
             let gp = ro + rd * tg;
-            if (abs(gp.x) <= 52.0 && abs(gp.z) <= 52.0) {
+            if (abs(gp.x) <= 145.0 && abs(gp.z) <= 145.0) {
                 best.t = tg;
                 best.normal = vec3<f32>(0.0, 1.0, 0.0);
                 best.box_idx = -2;
@@ -285,26 +285,26 @@ fn eval_clinic_point_lights(
 ) -> vec3<f32> {
     // Vier Innenraumlichter der lebensgrossen Praxis (Rezeption, Flur, Behandlung, Schlachthaus)
     let positions = array<vec3<f32>, 4>(
-        vec3<f32>(0.0, 3.7, -8.0),
-        vec3<f32>(0.0, 3.7, -10.7),
-        vec3<f32>(-5.0, 3.7, -14.8),
-        vec3<f32>(5.0, 3.7, -14.8),
+        vec3<f32>(0.0, 4.7, -11.2),
+        vec3<f32>(0.0, 4.7, -16.5),
+        vec3<f32>(-8.0, 4.7, -23.2),
+        vec3<f32>(8.0, 4.7, -23.2),
     );
     let colors = array<vec3<f32>, 4>(
-        vec3<f32>(1.0, 0.90, 0.74) * 1.9,
-        vec3<f32>(1.0, 0.92, 0.80) * 1.35,
-        vec3<f32>(0.96, 0.98, 1.0) * 2.3,
-        vec3<f32>(0.76, 0.88, 1.0) * 1.15,
+        vec3<f32>(1.0, 0.90, 0.74) * 2.6,
+        vec3<f32>(1.0, 0.92, 0.80) * 1.9,
+        vec3<f32>(0.96, 0.98, 1.0) * 3.2,
+        vec3<f32>(0.76, 0.88, 1.0) * 1.8,
     );
     var acc = vec3<f32>(0.0);
     for (var i = 0; i < 4; i = i + 1) {
         let to_l = positions[i] - hit_p;
         let dist2 = dot(to_l, to_l);
-        if (dist2 < 140.0) {
+        if (dist2 < 260.0) {
             let dist = sqrt(dist2);
             let ldir = to_l / max(dist, 1e-4);
             if (dot(n_geo, ldir) > 0.0 && dot(n, ldir) > 0.0 && !occluded(hit_p + n_geo * 0.004, ldir, dist - 0.05)) {
-                let atten = 1.0 / (1.0 + 0.35 * dist2);
+                let atten = 1.0 / (1.0 + 0.18 * dist2);
                 acc += colors[i] * atten * eval_pbr_direct(n, v, ldir, albedo, roughness, metallic);
             }
         }
@@ -397,7 +397,7 @@ fn pathtrace(@builtin(global_invocation_id) gid: vec3<u32>) {
             // Direkte Sonnenbeleuchtung (Cook-Torrance GGX Next-Event Estimation)
             let jitter_sun = normalize(sun_dir + random_in_unit_sphere(&rng) * 0.015);
             if (dot(n_geo, jitter_sun) > 0.0 && dot(n, jitter_sun) > 0.0 && sun_dir.y > -0.05) {
-                if (!occluded(hit_p + n_geo * 0.004, jitter_sun, 250.0)) {
+                if (!occluded(hit_p + n_geo * 0.004, jitter_sun, 360.0)) {
                     let sun_col = mix(vec3<f32>(1.0, 0.55, 0.28), vec3<f32>(1.0, 0.96, 0.88), clamp(sun_dir.y * 2.5, 0.0, 1.0));
                     radiance += throughput * sun_col * (2.4 * tag)
                         * eval_pbr_direct(n, v, jitter_sun, albedo, roughness, metallic);

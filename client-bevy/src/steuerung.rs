@@ -31,7 +31,7 @@ fn kamera_erzeugen(mut commands: Commands) {
         Projection::Perspective(PerspectiveProjection {
             fov: 68.0_f32.to_radians(),
             near: 0.08,
-            far: 300.0,
+            far: 360.0,
             ..default()
         }),
         Tonemapping::AcesFitted,
@@ -42,13 +42,13 @@ fn kamera_erzeugen(mut commands: Commands) {
             directional_light_color: Color::srgba(1.0, 0.84, 0.56, 0.45),
             directional_light_exponent: 24.0,
             falloff: FogFalloff::from_visibility_colors(
-                95.0,
+                165.0,
                 Color::srgb(0.62, 0.48, 0.36),
                 Color::srgb(0.94, 0.74, 0.52),
             ),
         },
-        // Realistische menschliche Augenhoehe (1.65 m) auf der Hofzufahrt
-        Transform::from_xyz(0.0, 1.65, 16.5).looking_at(Vec3::new(0.0, 1.8, -4.0), Vec3::Y),
+        // Realistische menschliche Augenhoehe (1.65 m) auf der weiten Hofallee
+        Transform::from_xyz(0.0, 1.65, 22.0).looking_at(Vec3::new(0.0, 2.2, -10.0), Vec3::Y),
         SpielKamera,
     ));
 }

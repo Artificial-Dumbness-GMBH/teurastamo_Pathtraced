@@ -1,4 +1,9 @@
-use bevy::prelude::*;
+use bevy::{
+    prelude::*,
+    window::{CursorGrabMode, CursorOptions, PrimaryWindow},
+};
+
+use crate::{fotomodus::FotomodusStatus, steuerung::SpielKamera};
 
 #[derive(Component)]
 pub struct PflegerPatrouille {
@@ -67,16 +72,65 @@ pub struct TierSchwanzMarker {
     pub phase: f32,
 }
 
+#[derive(Component)]
+pub struct PatrickKapustochka;
+
+#[derive(Component)]
+pub struct KapustochkaKohl {
+    pub basis_y: f32,
+}
+
+#[derive(Component)]
+pub struct AutobahnFahrzeug {
+    pub tempo: f32,
+    pub richtung: f32,
+    pub x_limit: f32,
+    pub z: f32,
+}
+
+#[derive(Component)]
+pub struct SchlagbaresTier {
+    pub name: String,
+    pub ist_patrick: bool,
+    pub basis_pos: Vec3,
+    pub basis_rot: Quat,
+    pub treffer_timer: f32,
+    pub rueckstoss_dir: Vec3,
+    pub treffer_anzahl: u32,
+}
+
+impl SchlagbaresTier {
+    pub fn neu(name: impl Into<String>, ist_patrick: bool, pos: Vec3, rot: Quat) -> Self {
+        Self {
+            name: name.into(),
+            ist_patrick,
+            basis_pos: pos,
+            basis_rot: rot,
+            treffer_timer: 0.0,
+            rueckstoss_dir: Vec3::NEG_Z,
+            treffer_anzahl: 0,
+        }
+    }
+}
+
+#[derive(Resource, Default)]
+pub struct SchlagFeedback {
+    pub meldung: Option<(String, f32)>,
+    pub schwung_timer: f32,
+}
+
 pub struct AnimationenPlugin;
 
 impl Plugin for AnimationenPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(
+        app.init_resource::<SchlagFeedback>().add_systems(
             Update,
             (
                 patrouille_und_npcs,
                 schlachthaus_und_technik,
                 hof_natur_animationen,
+                hintergrund_und_meme_animationen,
+                tier_schlagen_und_reaktion,
             ),
         );
     }
@@ -200,5 +254,135 @@ fn hof_natur_animationen(
     for (s, mut tf) in &mut schwanz_q {
         let wedel = (t * 7.2 + s.phase).sin() * 0.35;
         tf.rotation = Quat::from_euler(EulerRot::YXZ, wedel, 0.65, 0.0);
+    }
+}
+
+fn hintergrund_und_meme_animationen(
+    zeit: Res<Time>,
+    mut kohl_q: Query<(&KapustochkaKohl, &mut Transform), Without<AutobahnFahrzeug>>,
+    mut auto_q: Query<(&AutobahnFahrzeug, &mut Transform), Without<KapustochkaKohl>>,
+) {
+    let dt = zeit.delta_secs();
+    let t = zeit.elapsed_secs();
+
+    for (k, mut tf) in &mut kohl_q {
+        tf.translation.y = k.basis_y + (t * 6.9).sin().abs() * 0.09;
+        tf.rotation = Quat::from_rotation_y(t * 3.2);
+    }
+
+    for (a, mut tf) in &mut auto_q {
+        tf.translation.x += a.richtung * a.tempo * dt;
+        tf.translation.z = a.z;
+        if tf.translation.x > a.x_limit {
+            tf.translation.x = -a.x_limit;
+        } else if tf.translation.x < -a.x_limit {
+            tf.translation.x = a.x_limit;
+        }
+        let yaw = if a.richtung >= 0.0 {
+            0.0
+        } else {
+            std::f32::consts::PI
+        };
+        tf.rotation = Quat::from_rotation_y(yaw);
+    }
+}
+
+fn tier_schlagen_und_reaktion(
+    zeit: Res<Time>,
+    tasten: Res<ButtonInput<KeyCode>>,
+    maus: Res<ButtonInput<MouseButton>>,
+    fotomodus: Res<FotomodusStatus>,
+    cursor: Query<&CursorOptions, With<PrimaryWindow>>,
+    kamera: Query<&Transform, (With<SpielKamera>, Without<SchlagbaresTier>)>,
+    mut feedback: ResMut<SchlagFeedback>,
+    mut tiere_q: Query<(&mut SchlagbaresTier, &mut Transform), Without<SpielKamera>>,
+) {
+    let dt = zeit.delta_secs();
+    let t = zeit.elapsed_secs();
+
+    feedback.schwung_timer = (feedback.schwung_timer - dt).max(0.0);
+    if let Some((_, ref mut timer)) = feedback.meldung {
+        *timer -= dt;
+        if *timer <= 0.0 {
+            feedback.meldung = None;
+        }
+    }
+
+    let gesperrt = cursor
+        .single()
+        .is_ok_and(|c| c.grab_mode == CursorGrabMode::Locked);
+    let ausgelost = !fotomodus.aktiv
+        && (tasten.just_pressed(KeyCode::KeyK) || (gesperrt && maus.just_pressed(MouseButton::Left)));
+
+    if ausgelost {
+        feedback.schwung_timer = 0.25;
+        if let Ok(cam_tf) = kamera.single() {
+            let cam_pos = cam_tf.translation;
+            let cam_fwd = (cam_tf.rotation * Vec3::NEG_Z).normalize();
+            let mut best_idx: Option<usize> = None;
+            let mut best_dist = f32::INFINITY;
+
+            for (idx, (_, tf)) in tiere_q.iter().enumerate() {
+                let target = tf.translation + Vec3::Y * 0.40;
+                let to_animal = target - cam_pos;
+                let proj = to_animal.dot(cam_fwd);
+                if proj > 0.1 && proj <= 6.5 {
+                    let perp = (to_animal - cam_fwd * proj).length();
+                    if perp <= 1.25 && proj < best_dist {
+                        best_dist = proj;
+                        best_idx = Some(idx);
+                    }
+                }
+            }
+
+            if let Some(hit_idx) = best_idx {
+                if let Some((mut tier, _)) = tiere_q.iter_mut().nth(hit_idx) {
+                    tier.treffer_timer = 0.85;
+                    tier.treffer_anzahl += 1;
+                    let mut dir = Vec3::new(cam_fwd.x, 0.0, cam_fwd.z);
+                    if dir.length_squared() < 1e-4 {
+                        dir = Vec3::NEG_Z;
+                    }
+                    tier.rueckstoss_dir = dir.normalize();
+                    let msg = if tier.ist_patrick {
+                        format!(
+                            "*BONK!* Patrick Kapustochka tanzt unbeeindruckt weiter! (x{})",
+                            tier.treffer_anzahl
+                        )
+                    } else {
+                        format!(
+                            "*BONK!* {} hat einen Klaps abbekommen! (x{})",
+                            tier.name, tier.treffer_anzahl
+                        )
+                    };
+                    feedback.meldung = Some((msg, 2.8));
+                }
+            }
+        }
+    }
+
+    for (mut tier, mut tf) in &mut tiere_q {
+        if tier.treffer_timer > 0.0 {
+            tier.treffer_timer = (tier.treffer_timer - dt).max(0.0);
+            let p = 1.0 - (tier.treffer_timer / 0.85);
+            let arc = (p * std::f32::consts::PI).sin();
+            let hop = arc * 1.15;
+            let push = arc * 0.85;
+            let spin = p * std::f32::consts::TAU;
+            tf.translation = tier.basis_pos + tier.rueckstoss_dir * push + Vec3::Y * hop;
+            tf.rotation = tier.basis_rot * Quat::from_rotation_y(spin);
+            if tier.treffer_timer <= 0.0 {
+                tf.translation = tier.basis_pos;
+                tf.rotation = tier.basis_rot;
+            }
+        } else if tier.ist_patrick {
+            // Ikonischer Patrick-Kapustochka-Tanz (~132 BPM Phonk-Bounce)
+            let bounce = (t * 13.8).sin().abs() * 0.32;
+            let sway_z = (t * 6.9).sin() * 0.34;
+            let twist_y = (t * 6.9).cos() * 0.42;
+            let bob_x = (t * 6.9).sin() * 0.16;
+            tf.translation = tier.basis_pos + Vec3::new(bob_x, bounce, 0.0);
+            tf.rotation = tier.basis_rot * Quat::from_euler(EulerRot::YXZ, twist_y, 0.0, sway_z);
+        }
     }
 }

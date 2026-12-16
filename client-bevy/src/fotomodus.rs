@@ -29,6 +29,7 @@ use bevy::{
 };
 
 use crate::{
+    figuren::{rt_proxy_zu_szene_boxen, RtFigurProxy},
     net::NetzClient,
     shader::TagNachtZustand,
     steuerung::SpielKamera,
@@ -228,6 +229,7 @@ fn fotomodus_steuern(
     netz: Res<NetzClient>,
     tag_nacht: Res<TagNachtZustand>,
     kamera: Query<(&Transform, &Projection), With<SpielKamera>>,
+    proxies: Query<(&GlobalTransform, &RtFigurProxy)>,
     mut buffers: ResMut<Assets<ShaderBuffer>>,
     mut status: ResMut<FotomodusStatus>,
 ) {
@@ -250,7 +252,10 @@ fn fotomodus_steuern(
         let right = (cam_tf.rotation * Vec3::X).normalize();
         let up = (cam_tf.rotation * Vec3::Y).normalize();
 
-        let szene_boxen = sammel_szene_boxen(netz.letzter_zustand.as_ref());
+        let mut szene_boxen = sammel_szene_boxen(netz.letzter_zustand.as_ref());
+        for (gtf, proxy) in &proxies {
+            rt_proxy_zu_szene_boxen(gtf, proxy, &mut szene_boxen);
+        }
         let box_count = szene_boxen.len() as u32;
         let gpu_boxen = verpacke_boxen(&szene_boxen);
 

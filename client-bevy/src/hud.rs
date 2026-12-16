@@ -4,6 +4,7 @@ use bevy::{
 };
 
 use crate::{
+    animationen::SchlagFeedback,
     fotomodus::FotomodusStatus,
     grafik_settings::GrafikEinstellungen,
     native_upscaler::UpscalerModus,
@@ -43,6 +44,12 @@ struct HudGrafikText;
 
 #[derive(Component)]
 struct Fadenkreuz;
+
+#[derive(Component)]
+struct HudBonkBanner;
+
+#[derive(Component)]
+struct HudBonkText;
 
 pub struct HudPlugin;
 
@@ -211,10 +218,38 @@ fn hud_aufbauen(mut commands: Commands) {
                 ));
                 bar.spawn((
                     Text::new(
-                        "WASD laufen | Q/E/Maus | V Hoehe | 1-8/Klick | N/X/T/Space/U | R: RT/PT | G: FSR/XeSS | H: Qualitaet | F1: Grafik-Menue | F2: Preset | L: Tag/Nacht | F: Foto",
+                        "WASD laufen | Q/E/Maus | K/LMB: Klaps | V Hoehe | 1-8/Klick | N/X/T/Space/U | R: RT/PT | F3: Denoiser | G: FSR/XeSS | H: Qualitaet | F1/F2: Grafik | L: Tag/Nacht | F: Foto",
                     ),
                     klein_font,
                     TextColor(Color::srgb_u8(214, 186, 154)),
+                ));
+            });
+
+            // BONK / Klaps Feedback Banner oben mittig
+            root.spawn((
+                HudBonkBanner,
+                Node {
+                    position_type: PositionType::Absolute,
+                    top: px(18.0),
+                    left: percent(28),
+                    right: percent(28),
+                    padding: UiRect::axes(px(18.0), px(10.0)),
+                    justify_content: JustifyContent::Center,
+                    border_radius: BorderRadius::all(px(14.0)),
+                    ..default()
+                },
+                BackgroundColor(Color::srgba_u8(224, 108, 34, 232)),
+                Visibility::Hidden,
+            ))
+            .with_children(|b| {
+                b.spawn((
+                    HudBonkText,
+                    Text::new(""),
+                    TextFont {
+                        font_size: FontSize::Px(16.0),
+                        ..default()
+                    },
+                    TextColor(Color::srgb_u8(255, 248, 234)),
                 ));
             });
 
@@ -246,9 +281,25 @@ fn hud_panel_aktualisieren(
     ausgewaehlt: Res<AusgewaehlterZwinger>,
     tag_nacht: Res<TagNachtZustand>,
     fotomodus: Res<FotomodusStatus>,
+    feedback: Res<SchlagFeedback>,
     cursor: Query<&CursorOptions, With<PrimaryWindow>>,
-    mut hud_vis: Query<&mut Visibility, (With<HudWurzel>, Without<Fadenkreuz>)>,
-    mut fadenkreuz_vis: Query<&mut Visibility, (With<Fadenkreuz>, Without<HudWurzel>)>,
+    mut hud_vis: Query<
+        &mut Visibility,
+        (With<HudWurzel>, Without<Fadenkreuz>, Without<HudBonkBanner>),
+    >,
+    mut fadenkreuz_q: Query<
+        (&mut Visibility, &mut Node, &mut BackgroundColor),
+        (
+            With<Fadenkreuz>,
+            Without<HudWurzel>,
+            Without<HudZwingerFarbe>,
+            Without<HudBonkBanner>,
+        ),
+    >,
+    mut bonk_vis: Query<
+        &mut Visibility,
+        (With<HudBonkBanner>, Without<HudWurzel>, Without<Fadenkreuz>),
+    >,
     mut kopf_q: Query<
         &mut Text,
         (
@@ -256,6 +307,7 @@ fn hud_panel_aktualisieren(
             Without<HudZwingerPfeil>,
             Without<HudZwingerText>,
             Without<HudWarteschlangeText>,
+            Without<HudBonkText>,
         ),
     >,
     mut pfeil_q: Query<
@@ -264,15 +316,17 @@ fn hud_panel_aktualisieren(
             Without<HudKopfzeile>,
             Without<HudZwingerText>,
             Without<HudWarteschlangeText>,
+            Without<HudBonkText>,
         ),
     >,
-    mut farbe_q: Query<(&HudZwingerFarbe, &mut BackgroundColor)>,
+    mut farbe_q: Query<(&HudZwingerFarbe, &mut BackgroundColor), Without<Fadenkreuz>>,
     mut zeile_q: Query<
         (&HudZwingerText, &mut Text, &mut TextColor),
         (
             Without<HudKopfzeile>,
             Without<HudZwingerPfeil>,
             Without<HudWarteschlangeText>,
+            Without<HudBonkText>,
         ),
     >,
     mut warte_q: Query<
@@ -282,6 +336,17 @@ fn hud_panel_aktualisieren(
             Without<HudKopfzeile>,
             Without<HudZwingerPfeil>,
             Without<HudZwingerText>,
+            Without<HudBonkText>,
+        ),
+    >,
+    mut bonk_text_q: Query<
+        &mut Text,
+        (
+            With<HudBonkText>,
+            Without<HudKopfzeile>,
+            Without<HudZwingerPfeil>,
+            Without<HudZwingerText>,
+            Without<HudWarteschlangeText>,
         ),
     >,
 ) {
@@ -297,12 +362,41 @@ fn hud_panel_aktualisieren(
         && cursor
             .iter()
             .any(|o| o.grab_mode == CursorGrabMode::Locked);
-    for mut vis in &mut fadenkreuz_vis {
+    let schwung = feedback.schwung_timer > 0.0;
+    for (mut vis, mut node, mut bg) in &mut fadenkreuz_q {
         *vis = if gesperrt {
             Visibility::Visible
         } else {
             Visibility::Hidden
         };
+        if schwung {
+            node.width = px(14.0);
+            node.height = px(14.0);
+            node.margin.left = px(-7.0);
+            node.margin.top = px(-7.0);
+            node.border_radius = BorderRadius::all(px(7.0));
+            bg.0 = Color::srgba_u8(255, 148, 48, 240);
+        } else {
+            node.width = px(6.0);
+            node.height = px(6.0);
+            node.margin.left = px(-3.0);
+            node.margin.top = px(-3.0);
+            node.border_radius = BorderRadius::all(px(3.0));
+            bg.0 = Color::srgba_u8(255, 255, 255, 190);
+        }
+    }
+
+    for mut vis in &mut bonk_vis {
+        *vis = if !fotomodus.aktiv && feedback.meldung.is_some() {
+            Visibility::Visible
+        } else {
+            Visibility::Hidden
+        };
+    }
+    if let Some((msg, _)) = &feedback.meldung {
+        for mut txt in &mut bonk_text_q {
+            txt.0 = msg.clone();
+        }
     }
 
     if fotomodus.aktiv {
@@ -469,6 +563,11 @@ fn hud_status_aktualisieren(
     let dt = zeit.delta_secs().max(0.0001);
     let fps = 1.0 / dt;
     let ms = dt * 1000.0;
+    let dn_label = if rt_status.denoiser_aktiv {
+        "An (F3)"
+    } else {
+        "Aus (F3)"
+    };
     let grafik_text = if rt_status.modus == RenderModus::Raster {
         format!(
             "Render: Raster ({}) | {fps:.0} FPS ({ms:.1} ms)\n[F1] Grafik-Menue | [F2] Preset\n[R] RT/PT | [G] {} ({})",
@@ -487,7 +586,7 @@ fn hud_status_aktualisieren(
             )
         };
         format!(
-            "Render: {} ({}) | {fps:.0} FPS ({ms:.1} ms)\nUpscaler: {up_name}\nBackend: {}\nAufloesung: {}x{} -> {}x{} | [F1] Menue",
+            "Render: {} ({}) | {fps:.0} FPS ({ms:.1} ms)\nUpscaler: {up_name} | Denoiser: {dn_label}\nBackend: {}\nAufloesung: {}x{} -> {}x{} | [F1] Menue",
             rt_status.modus.name(),
             settings.preset.name(),
             rt_status.backend_text(),

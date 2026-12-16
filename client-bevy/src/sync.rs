@@ -4,7 +4,8 @@ use bevy::{
 };
 
 use crate::{
-    figuren::{spawne_tier_anatomie, TierArt, TierTeileMeshes},
+    animationen::SchlagbaresTier,
+    figuren::{spawne_tier_anatomie, tier_rt_proxy, TierArt, TierTeileMeshes},
     fotomodus::FotomodusStatus,
     net::NetzClient,
     protokoll::Befehl,
@@ -127,8 +128,8 @@ pub fn zwinger_treffer(origin: Vec3, dir: Vec3) -> Option<usize> {
     let mut bester: Option<(usize, f32)> = None;
     for platz in 0..ANZAHL_ZWINGER {
         let cx = zwinger_x(platz);
-        let min = Vec3::new(cx - 1.65, 0.0, ZWINGER_Z - 1.75);
-        let max = Vec3::new(cx + 1.65, 3.6, ZWINGER_Z + 3.25);
+        let min = Vec3::new(cx - 1.90, 0.0, ZWINGER_Z - 1.95);
+        let max = Vec3::new(cx + 1.90, 4.0, ZWINGER_Z + 4.25);
         if let Some(t) = ray_aabb_treffer(origin, dir, min, max) {
             if bester.is_none_or(|(_, best_t)| t < best_t) {
                 bester = Some((platz, t));
@@ -143,7 +144,7 @@ fn auswahl_rahmen_erzeugen(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materialien: ResMut<Assets<StandardMaterial>>,
 ) {
-    let rahmen_mesh = meshes.add(Cuboid::new(3.5, 3.0, 5.1));
+    let rahmen_mesh = meshes.add(Cuboid::new(4.1, 3.6, 6.4));
     let rahmen_mat = materialien.add(StandardMaterial {
         base_color: Color::srgba_u8(245, 148, 56, 48),
         alpha_mode: AlphaMode::Blend,
@@ -155,7 +156,7 @@ fn auswahl_rahmen_erzeugen(
         ZwingerAuswahlRahmen,
         Mesh3d(rahmen_mesh),
         MeshMaterial3d(rahmen_mat),
-        Transform::from_xyz(zwinger_x(0), 1.5, ZWINGER_Z + 0.75),
+        Transform::from_xyz(zwinger_x(0), 1.8, ZWINGER_Z + 1.15),
     ));
 }
 
@@ -200,7 +201,7 @@ fn tiere_synchronisieren(
             continue;
         };
         let x = zwinger_x(eintrag.platz);
-        let tz = ZWINGER_Z + 2.35;
+        let tz = ZWINGER_Z + 2.85;
         let farbe = tier_farbe(&tier.name);
         let art = TierArt::aus_name_hash(java_hash_code(&tier.name));
         let tier_mat = materialien.add(StandardMaterial {
@@ -221,6 +222,7 @@ fn tiere_synchronisieren(
             },
         ));
 
+        let pos = Vec3::new(x, 0.06, tz);
         commands
             .spawn((
                 Name::new(format!("{} {} ({})", art.label(), tier.name, tier.id)),
@@ -228,7 +230,9 @@ fn tiere_synchronisieren(
                     platz: eintrag.platz,
                 },
                 TierKoerperRoot,
-                Transform::from_xyz(x, 0.06, tz),
+                SchlagbaresTier::neu(tier.name.clone(), false, pos, Quat::IDENTITY),
+                tier_rt_proxy(art, farbe, false),
+                Transform::from_translation(pos),
                 Visibility::default(),
             ))
             .with_children(|parent| {
@@ -267,11 +271,14 @@ fn tiere_synchronisieren(
 
 fn tiere_animieren(
     zeit: Res<Time>,
-    mut tiere: Query<(&TierEntity, &mut Transform), With<TierKoerperRoot>>,
+    mut tiere: Query<(&TierEntity, &SchlagbaresTier, &mut Transform), With<TierKoerperRoot>>,
 ) {
     let t = zeit.elapsed_secs();
-    for (tier, mut tf) in &mut tiere {
-        tf.translation.y = 0.06 + (t * 2.6 + tier.platz as f32 * 1.3).sin() * 0.025;
+    for (tier, schlag, mut tf) in &mut tiere {
+        if schlag.treffer_timer <= 0.0 {
+            tf.translation.y =
+                schlag.basis_pos.y + (t * 2.6 + tier.platz as f32 * 1.3).sin() * 0.025;
+        }
     }
 }
 
@@ -398,11 +405,11 @@ mod tests {
     #[test]
     fn test_ray_aabb_zwinger_treffer() {
         let x2 = zwinger_x(2);
-        let origin = Vec3::new(x2, 1.0, 12.0);
+        let origin = Vec3::new(x2, 1.0, 14.0);
         let dir = Vec3::new(0.0, 0.0, -1.0);
         assert_eq!(zwinger_treffer(origin, dir), Some(2));
 
-        let miss = zwinger_treffer(Vec3::new(100.0, 1.0, 12.0), dir);
+        let miss = zwinger_treffer(Vec3::new(100.0, 1.0, 14.0), dir);
         assert_eq!(miss, None);
     }
 }
