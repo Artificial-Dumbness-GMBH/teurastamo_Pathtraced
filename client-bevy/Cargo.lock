@@ -5160,6 +5160,8 @@ dependencies = [
  "bevy",
  "serde",
  "serde_json",
+ "wgpu",
+ "windows",
 ]
 
 [[package]]

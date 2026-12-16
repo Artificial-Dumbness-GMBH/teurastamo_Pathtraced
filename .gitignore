@@ -1,0 +1,4 @@
+*.class
+server/classes/
+dist/
+client-bevy/fotos/

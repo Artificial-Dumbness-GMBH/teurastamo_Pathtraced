@@ -65,7 +65,7 @@ pub struct TagNachtZustand {
 impl Default for TagNachtZustand {
     fn default() -> Self {
         Self {
-            stunde: 13.5,
+            stunde: 16.4,
             automatik: false,
         }
     }
@@ -85,18 +85,18 @@ impl TagNachtZustand {
 
     pub fn himmel_farben(&self) -> (LinearRgba, LinearRgba, LinearRgba) {
         let tag = self.tag_faktor();
-        let daemmerung = (1.0 - (self.sonnen_richtung().y.abs() * 4.5).clamp(0.0, 1.0)) * 0.65;
+        let daemmerung = (1.0 - (self.sonnen_richtung().y.abs() * 3.8).clamp(0.0, 1.0)) * 0.72;
 
-        let tag_oben = LinearRgba::rgb(0.11, 0.35, 0.78);
-        let tag_horizont = LinearRgba::rgb(0.60, 0.78, 0.94);
-        let nacht_oben = LinearRgba::rgb(0.015, 0.025, 0.07);
-        let nacht_horizont = LinearRgba::rgb(0.05, 0.08, 0.16);
-        let abend_rot = LinearRgba::rgb(0.88, 0.36, 0.18);
+        let tag_oben = LinearRgba::rgb(0.42, 0.36, 0.32);
+        let tag_horizont = LinearRgba::rgb(0.92, 0.67, 0.44);
+        let nacht_oben = LinearRgba::rgb(0.04, 0.03, 0.05);
+        let nacht_horizont = LinearRgba::rgb(0.14, 0.08, 0.06);
+        let abend_rot = LinearRgba::rgb(0.96, 0.48, 0.20);
 
         let oben = mix_lin(nacht_oben, tag_oben, tag);
         let mut horizont = mix_lin(nacht_horizont, tag_horizont, tag);
         horizont = mix_lin(horizont, abend_rot, daemmerung);
-        let nebel = mix_lin(horizont, LinearRgba::rgb(0.75, 0.85, 0.92), 0.25 * tag);
+        let nebel = mix_lin(horizont, LinearRgba::rgb(0.88, 0.68, 0.48), 0.40 * tag);
         (oben, horizont, nebel)
     }
 
@@ -134,8 +134,8 @@ impl Plugin for ShaderPlugin {
         app.add_plugins(MaterialPlugin::<HimmelMaterial>::default())
             .init_resource::<TagNachtZustand>()
             .insert_resource(GlobalAmbientLight {
-                color: Color::srgb_u8(215, 228, 250),
-                brightness: 320.0,
+                color: Color::srgb_u8(250, 218, 178),
+                brightness: 340.0,
                 ..default()
             })
             .add_systems(Startup, himmel_kuppel_erzeugen)
@@ -242,17 +242,17 @@ fn himmel_und_licht_aktualisieren(
         *tf = Transform::from_translation(sonnen_pos).looking_at(Vec3::ZERO, Vec3::Y);
         light.illuminance = 600.0 + 17_500.0 * tag;
         let farbe = mix_lin(
-            LinearRgba::rgb(0.45, 0.55, 0.85),
-            LinearRgba::rgb(1.0, 0.96, 0.90),
+            LinearRgba::rgb(0.55, 0.42, 0.34),
+            LinearRgba::rgb(1.0, 0.86, 0.68),
             tag,
         );
         light.color = Color::LinearRgba(farbe);
     }
 
-    ambient.brightness = 95.0 + 280.0 * tag;
+    ambient.brightness = 110.0 + 280.0 * tag;
     ambient.color = Color::LinearRgba(mix_lin(
-        LinearRgba::rgb(0.28, 0.35, 0.58),
-        LinearRgba::rgb(0.85, 0.90, 0.98),
+        LinearRgba::rgb(0.38, 0.26, 0.20),
+        LinearRgba::rgb(0.96, 0.80, 0.62),
         tag,
     ));
 }

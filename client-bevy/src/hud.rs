@@ -5,7 +5,9 @@ use bevy::{
 
 use crate::{
     fotomodus::FotomodusStatus,
+    native_upscaler::UpscalerModus,
     net::{NetzClient, VerbindungsStatus},
+    rt_renderer::{RenderModus, RtStatus, DISPLAY_H, DISPLAY_W},
     shader::TagNachtZustand,
     sync::{tier_farbe, AusgewaehlterZwinger},
     szene::ANZAHL_ZWINGER,
@@ -36,19 +38,24 @@ struct HudStatusText;
 struct HudVerlaufText;
 
 #[derive(Component)]
+struct HudGrafikText;
+
+#[derive(Component)]
 struct Fadenkreuz;
 
 pub struct HudPlugin;
 
 impl Plugin for HudPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(Startup, hud_aufbauen)
-            .add_systems(Update, hud_aktualisieren);
+        app.add_systems(Startup, hud_aufbauen).add_systems(
+            Update,
+            (hud_panel_aktualisieren, hud_status_aktualisieren),
+        );
     }
 }
 
 fn hud_aufbauen(mut commands: Commands) {
-    let panel_bg = Color::srgba_u8(25, 35, 60, 200);
+    let panel_bg = Color::srgba_u8(46, 32, 22, 218);
     let titel_font = TextFont {
         font_size: FontSize::Px(19.0),
         ..default()
@@ -65,6 +72,7 @@ fn hud_aufbauen(mut commands: Commands) {
     commands
         .spawn((
             HudWurzel,
+            GlobalZIndex(10),
             Node {
                 width: percent(100),
                 height: percent(100),
@@ -93,7 +101,7 @@ fn hud_aufbauen(mut commands: Commands) {
                     HudKopfzeile,
                     Text::new("TierheimPlus 3D – Server wird gesucht"),
                     titel_font.clone(),
-                    TextColor(Color::WHITE),
+                    TextColor(Color::srgb_u8(248, 232, 208)),
                 ));
 
                 for platz in 0..ANZAHL_ZWINGER {
@@ -114,7 +122,7 @@ fn hud_aufbauen(mut commands: Commands) {
                                 },
                                 Text::new(if platz == 0 { ">" } else { " " }),
                                 text_font.clone(),
-                                TextColor(Color::srgb_u8(255, 210, 70)),
+                                TextColor(Color::srgb_u8(245, 148, 56)),
                             ));
                             zeile.spawn((
                                 HudZwingerFarbe(platz),
@@ -124,13 +132,13 @@ fn hud_aufbauen(mut commands: Commands) {
                                     border_radius: BorderRadius::all(px(2.0)),
                                     ..default()
                                 },
-                                BackgroundColor(Color::srgba_u8(90, 100, 120, 120)),
+                                BackgroundColor(Color::srgba_u8(126, 98, 72, 120)),
                             ));
                             zeile.spawn((
                                 HudZwingerText(platz),
                                 Text::new(format!("[{}] - leer -", platz + 1)),
                                 text_font.clone(),
-                                TextColor(Color::srgb_u8(160, 172, 192)),
+                                TextColor(Color::srgb_u8(198, 174, 146)),
                             ));
                         });
                 }
@@ -143,7 +151,29 @@ fn hud_aufbauen(mut commands: Commands) {
                     },
                     Text::new("Tierarzt-Warteschlange: -"),
                     klein_font.clone(),
-                    TextColor(Color::srgb_u8(185, 215, 245)),
+                    TextColor(Color::srgb_u8(242, 198, 142)),
+                ));
+            });
+
+            // Rechtes oberes Grafik-/Upscaling-Panel (RT/PT/FSR/XeSS/FPS)
+            root.spawn((
+                Node {
+                    position_type: PositionType::Absolute,
+                    right: px(15.0),
+                    top: px(15.0),
+                    width: px(320.0),
+                    padding: UiRect::all(px(12.0)),
+                    border_radius: BorderRadius::all(px(12.0)),
+                    ..default()
+                },
+                BackgroundColor(panel_bg),
+            ))
+            .with_children(|gpanel| {
+                gpanel.spawn((
+                    HudGrafikText,
+                    Text::new("Modus: Raster | [R] RT/PT [G] Upscaler [H] Qualitaet"),
+                    klein_font.clone(),
+                    TextColor(Color::srgb_u8(248, 188, 118)),
                 ));
             });
 
@@ -170,20 +200,20 @@ fn hud_aufbauen(mut commands: Commands) {
                         font_size: FontSize::Px(14.0),
                         ..default()
                     },
-                    TextColor(Color::WHITE),
+                    TextColor(Color::srgb_u8(248, 232, 208)),
                 ));
                 bar.spawn((
                     HudVerlaufText,
                     Text::new("Behandlungsverlauf: -"),
                     klein_font.clone(),
-                    TextColor(Color::srgb_u8(220, 228, 242)),
+                    TextColor(Color::srgb_u8(232, 208, 178)),
                 ));
                 bar.spawn((
                     Text::new(
-                        "WASD laufen | Q/E oder Maus drehen | V Laufhoehe | 1-8/Klick Platz | N neu | X entlassen | T Tierarzt | Space aufrufen | U rueckgaengig | L Tag/Nacht | F Fotomodus",
+                        "WASD laufen | Q/E oder Maus | V Hoehe | 1-8/Klick Platz | N/X/T/Space/U | R: Raster/RT/PT | G: FSR3.1.6/4.1.1/XeSS | H: Qualitaet | L: Tag/Nacht | F: Foto",
                     ),
                     klein_font,
-                    TextColor(Color::srgb_u8(175, 190, 218)),
+                    TextColor(Color::srgb_u8(214, 186, 154)),
                 ));
             });
 
@@ -210,7 +240,7 @@ fn hud_aufbauen(mut commands: Commands) {
         });
 }
 
-fn hud_aktualisieren(
+fn hud_panel_aktualisieren(
     netz: Res<NetzClient>,
     ausgewaehlt: Res<AusgewaehlterZwinger>,
     tag_nacht: Res<TagNachtZustand>,
@@ -225,8 +255,6 @@ fn hud_aktualisieren(
             Without<HudZwingerPfeil>,
             Without<HudZwingerText>,
             Without<HudWarteschlangeText>,
-            Without<HudStatusText>,
-            Without<HudVerlaufText>,
         ),
     >,
     mut pfeil_q: Query<
@@ -235,8 +263,6 @@ fn hud_aktualisieren(
             Without<HudKopfzeile>,
             Without<HudZwingerText>,
             Without<HudWarteschlangeText>,
-            Without<HudStatusText>,
-            Without<HudVerlaufText>,
         ),
     >,
     mut farbe_q: Query<(&HudZwingerFarbe, &mut BackgroundColor)>,
@@ -246,8 +272,6 @@ fn hud_aktualisieren(
             Without<HudKopfzeile>,
             Without<HudZwingerPfeil>,
             Without<HudWarteschlangeText>,
-            Without<HudStatusText>,
-            Without<HudVerlaufText>,
         ),
     >,
     mut warte_q: Query<
@@ -257,30 +281,6 @@ fn hud_aktualisieren(
             Without<HudKopfzeile>,
             Without<HudZwingerPfeil>,
             Without<HudZwingerText>,
-            Without<HudStatusText>,
-            Without<HudVerlaufText>,
-        ),
-    >,
-    mut status_q: Query<
-        (&mut Text, &mut TextColor),
-        (
-            With<HudStatusText>,
-            Without<HudKopfzeile>,
-            Without<HudZwingerPfeil>,
-            Without<HudZwingerText>,
-            Without<HudWarteschlangeText>,
-            Without<HudVerlaufText>,
-        ),
-    >,
-    mut verlauf_q: Query<
-        &mut Text,
-        (
-            With<HudVerlaufText>,
-            Without<HudKopfzeile>,
-            Without<HudZwingerPfeil>,
-            Without<HudZwingerText>,
-            Without<HudWarteschlangeText>,
-            Without<HudStatusText>,
         ),
     >,
 ) {
@@ -339,7 +339,7 @@ fn hud_aktualisieren(
             .and_then(|z| z.tier.as_ref());
         bg.0 = match tier {
             Some(t) => tier_farbe(&t.name),
-            None => Color::srgba_u8(90, 100, 120, 100),
+            None => Color::srgba_u8(126, 98, 72, 110),
         };
     }
 
@@ -363,17 +363,17 @@ fn hud_aktualisieren(
                     t.gesundheit
                 );
                 color.0 = if markiert {
-                    Color::srgb_u8(255, 210, 70)
+                    Color::srgb_u8(245, 148, 56)
                 } else {
-                    Color::WHITE
+                    Color::srgb_u8(248, 232, 208)
                 };
             }
             None => {
                 text.0 = format!("[{}] - leer -", platz + 1);
                 color.0 = if markiert {
-                    Color::srgb_u8(255, 210, 70)
+                    Color::srgb_u8(245, 148, 56)
                 } else {
-                    Color::srgb_u8(150, 160, 180)
+                    Color::srgb_u8(198, 174, 146)
                 };
             }
         }
@@ -393,7 +393,44 @@ fn hud_aktualisieren(
         for mut text in &mut warte_q {
             text.0 = format!("Tierarzt-Warteschlange: {warte}");
         }
+    }
+}
 
+fn hud_status_aktualisieren(
+    zeit: Res<Time>,
+    netz: Res<NetzClient>,
+    fotomodus: Res<FotomodusStatus>,
+    rt_status: Res<RtStatus>,
+    mut status_q: Query<
+        (&mut Text, &mut TextColor),
+        (
+            With<HudStatusText>,
+            Without<HudVerlaufText>,
+            Without<HudGrafikText>,
+        ),
+    >,
+    mut verlauf_q: Query<
+        &mut Text,
+        (
+            With<HudVerlaufText>,
+            Without<HudStatusText>,
+            Without<HudGrafikText>,
+        ),
+    >,
+    mut grafik_q: Query<
+        &mut Text,
+        (
+            With<HudGrafikText>,
+            Without<HudStatusText>,
+            Without<HudVerlaufText>,
+        ),
+    >,
+) {
+    if fotomodus.aktiv {
+        return;
+    }
+
+    if let Some(zustand) = &netz.letzter_zustand {
         let verlauf = if zustand.verlauf.is_empty() {
             "-".to_owned()
         } else {
@@ -421,9 +458,42 @@ fn hud_aktualisieren(
         };
         text.0 = format!("Status: {meldung}");
         color.0 = if netz.letzte_ok {
-            Color::WHITE
+            Color::srgb_u8(248, 232, 208)
         } else {
-            Color::srgb_u8(255, 130, 120)
+            Color::srgb_u8(255, 130, 100)
         };
+    }
+
+    let dt = zeit.delta_secs().max(0.0001);
+    let fps = 1.0 / dt;
+    let ms = dt * 1000.0;
+    let grafik_text = if rt_status.modus == RenderModus::Raster {
+        format!(
+            "Render: Raster | {fps:.0} FPS ({ms:.1} ms)\n[R] Echtzeit-RT/PT aktivieren\n[G] {} | [H] {}",
+            rt_status.upscaler.name(),
+            rt_status.qualitaet.name()
+        )
+    } else {
+        let up_name = if rt_status.upscaler == UpscalerModus::Native {
+            "Nativ".to_owned()
+        } else {
+            format!(
+                "{} ({})",
+                rt_status.upscaler.name(),
+                rt_status.qualitaet.name()
+            )
+        };
+        format!(
+            "Render: {} | {fps:.0} FPS ({ms:.1} ms)\nUpscaler: {up_name}\nBackend: {}\nAufloesung: {}x{} -> {}x{}",
+            rt_status.modus.name(),
+            rt_status.backend_text(),
+            rt_status.render_w,
+            rt_status.render_h,
+            DISPLAY_W,
+            DISPLAY_H
+        )
+    };
+    for mut text in &mut grafik_q {
+        text.0 = grafik_text.clone();
     }
 }

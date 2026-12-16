@@ -28,9 +28,11 @@ Es kommen nur neue Dateien dazu.
   8 Haken + 1:1 synchronisierten Lagerboxen und Inventar-Regalen sowie Raum-PointLights),
   vollstaendiges **HUD** (`hud.rs`) und **WGSL-Himmelshader** (`assets/shader/himmel.wgsl`) mit
   Himmelsgradient, Wolken und volumetrischem Nebel per Raymarching.
-- **M5:** GPU-Compute-**Pathtracing-Fotomodus** (`fotomodus.rs` + `assets/shader/pathtracer.wgsl`)
-  mit progressiver Akkumulation bis 256 Samples/Pixel (Taste `F`), PPM-Export (Taste `P`) sowie
-  **Tag-/Nacht-Zyklus** (Taste `L`).
+- **M5:** Echtzeit-**Raytracing** und **Pathtracing** (`rt_renderer.rs` + `assets/shader/rt_realtime.wgsl`,
+  Taste `R`) auf nativem DX12 mit dynamischer Unterstuetzung fuer **AMD FSR 3.1.6**, **AMD FSR 4.1.1**
+  und **Intel XeSS 2.0** (`native_upscaler.rs`, Taste `G`/`H`, automatischer WGSL-TSR-Fallback über
+  `assets/shader/upscaler.wgsl`), GPU-Compute-**Pathtracing-Fotomodus** bis 256 Samples/Pixel
+  (Taste `F`, PPM-Export mit `P`) sowie **Tag-/Nacht-Zyklus** (Taste `L`).
 
 ## Projektstruktur
 
@@ -51,15 +53,19 @@ teurastamo_Pathtraced/
     ├── Cargo.toml                              bevy 0.20.1 (3d + ui), serde, serde_json
     ├── assets/shader/
     │   ├── himmel.wgsl                         Himmel-Gradient, Wolken & volumetrischer Nebel
-    │   └── pathtracer.wgsl                     Monte-Carlo-Pathtracing-Compute-Shader
+    │   ├── pathtracer.wgsl                     Fotomodus-Pathtracer (256 spp)
+    │   ├── rt_realtime.wgsl                    Echtzeit-Raytracing/-Pathtracing + Motion Vectors
+    │   └── upscaler.wgsl                       WGSL-TSR & HDR->ACES-Tonemapping
     └── src/
-        ├── main.rs                             Bevy-App & Plugin-Registrierung
+        ├── main.rs                             Bevy-App (DX12) & Plugin-Registrierung
         ├── protokoll.rs                        serde-Structs fuer Befehle und Antworten
         ├── net.rs                              TcpStream, JSON-Zeilen, Reconnect alle 2 s
         ├── szene.rs                            Boden-Grid, Zwinger, Praxisgebaeude, Baeume, Zaun
         ├── steuerung.rs                        WASD, Q/E, Hoehe, Pointer-Lock
         ├── sync.rs                             Tier-Sync, HSB-Farben, Raycast-Auswahl, Befehle
-        ├── hud.rs                              Zwingerliste, Warteschlange, Verlauf, Statuszeile
+        ├── native_upscaler.rs                  DX12-FFI fuer FSR 3.1.6, FSR 4.1.1 & XeSS 2.0
+        ├── rt_renderer.rs                      Echtzeit-RT/PT-Pipeline & Upscaler-Steuerung
+        ├── hud.rs                              Zwingerliste, Grafik-Panel (FPS/Upscaler), Status
         ├── shader.rs                           HimmelMaterial & Tag-/Nacht-Zyklus
         └── fotomodus.rs                        Compute-Pathtracer (256 spp) & Foto-Export
 ```
@@ -108,6 +114,9 @@ Client alle zwei Sekunden erneut zu verbinden.
 | `Leertaste` | Naechstes Tier aus der Warteschlange aufrufen |
 | `U` | Letzte Behandlung rueckgaengig machen |
 | `L` | Tag / Nacht / automatischen Tageszyklus umschalten |
+| `R` | Rendermodus wechseln: `Raster` → `Echtzeit-RT` → `Echtzeit-PT` |
+| `G` | Upscaler wechseln: `Aus (Nativ)` → `FSR 3.1.6` → `FSR 4.1.1` → `XeSS 2.0` |
+| `H` | Upscaling-Qualitaet wechseln: `Quality` → `Balanced` → `Performance` → `NativeAA` |
 | `F` | Pathtracing-Fotomodus (256 Samples/Pixel) starten / beenden |
 | `P` | Im Fotomodus gerendertes Bild als `.ppm` in `client-bevy/fotos/` speichern |
 

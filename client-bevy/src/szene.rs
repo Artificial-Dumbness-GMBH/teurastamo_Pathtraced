@@ -94,16 +94,16 @@ impl SzeneBauer {
 }
 
 fn baue_statische_geometrie(bauer: &mut SzeneBauer) {
-    let gras_a = BoxMatInfo::matte(Color::srgb_u8(106, 172, 92));
-    let gras_b = BoxMatInfo::matte(Color::srgb_u8(96, 160, 84));
-    let wand_zwinger = BoxMatInfo::matte(Color::srgb_u8(222, 202, 168));
-    let dach_zwinger = BoxMatInfo::matte(Color::srgb_u8(196, 74, 62));
-    let tuer_zwinger = BoxMatInfo::matte(Color::srgb_u8(82, 56, 42));
-    let weg = BoxMatInfo::matte(Color::srgb_u8(203, 193, 170));
-    let holz = BoxMatInfo::matte(Color::srgb_u8(110, 78, 52));
-    let blaetter_a = BoxMatInfo::matte(Color::srgb_u8(58, 122, 66));
-    let blaetter_b = BoxMatInfo::matte(Color::srgb_u8(70, 138, 74));
-    let zaun = BoxMatInfo::matte(Color::srgb_u8(245, 245, 240));
+    let gras_a = BoxMatInfo::matte(Color::srgb_u8(184, 154, 112));
+    let gras_b = BoxMatInfo::matte(Color::srgb_u8(170, 140, 100));
+    let wand_zwinger = BoxMatInfo::matte(Color::srgb_u8(238, 218, 186));
+    let dach_zwinger = BoxMatInfo::matte(Color::srgb_u8(222, 116, 48));
+    let tuer_zwinger = BoxMatInfo::matte(Color::srgb_u8(118, 72, 44));
+    let weg = BoxMatInfo::matte(Color::srgb_u8(224, 198, 162));
+    let holz = BoxMatInfo::matte(Color::srgb_u8(128, 84, 50));
+    let blaetter_a = BoxMatInfo::matte(Color::srgb_u8(168, 120, 56));
+    let blaetter_b = BoxMatInfo::matte(Color::srgb_u8(212, 138, 60));
+    let zaun = BoxMatInfo::matte(Color::srgb_u8(244, 228, 204));
 
     // 16x16 Boden-Grid
     for gx in 0..16 {
@@ -207,18 +207,18 @@ fn baue_statische_geometrie(bauer: &mut SzeneBauer) {
     // =========================================================================
     // Praxisgebaeude (M4): zwischen Zwingerreihe (z=0) und Zaun (z=-11) bei z=-7.5
     // =========================================================================
-    let fassade = BoxMatInfo::matte(Color::srgb_u8(238, 238, 234));
-    let dach_praxis = BoxMatInfo::matte(Color::srgb_u8(138, 144, 152));
-    let boden_praxis = BoxMatInfo::matte(Color::srgb_u8(198, 198, 194));
+    let fassade = BoxMatInfo::matte(Color::srgb_u8(242, 226, 202));
+    let dach_praxis = BoxMatInfo::matte(Color::srgb_u8(198, 124, 72));
+    let boden_praxis = BoxMatInfo::matte(Color::srgb_u8(220, 198, 170));
     let boden_kalt = BoxMatInfo::matte(Color::srgb_u8(58, 65, 74));
     let wand_kalt = BoxMatInfo::matte(Color::srgb_u8(204, 222, 226));
-    let innen_wand = BoxMatInfo::matte(Color::srgb_u8(242, 242, 238));
+    let innen_wand = BoxMatInfo::matte(Color::srgb_u8(244, 232, 212));
     let rahmen_metall = BoxMatInfo::metall(Color::srgb_u8(110, 120, 130), 0.35);
     let stahltuer = BoxMatInfo::metall(Color::srgb_u8(125, 134, 144), 0.32);
-    let rot = BoxMatInfo::matte(Color::srgb_u8(210, 42, 42));
-    let weiss = BoxMatInfo::matte(Color::srgb_u8(246, 246, 248));
-    let holz_hell = BoxMatInfo::matte(Color::srgb_u8(176, 132, 86));
-    let blau_bank = BoxMatInfo::matte(Color::srgb_u8(52, 112, 192));
+    let rot = BoxMatInfo::matte(Color::srgb_u8(222, 86, 42));
+    let weiss = BoxMatInfo::matte(Color::srgb_u8(248, 240, 226));
+    let holz_hell = BoxMatInfo::matte(Color::srgb_u8(196, 136, 76));
+    let blau_bank = BoxMatInfo::matte(Color::srgb_u8(224, 126, 50));
     let edelstahl = BoxMatInfo::metall(Color::srgb_u8(186, 194, 202), 0.25);
     let dunkel = BoxMatInfo::matte(Color::srgb_u8(42, 46, 54));
     let lager_box_mat = BoxMatInfo::matte(Color::srgb_u8(165, 174, 184));
@@ -781,7 +781,7 @@ fn szene_aufbauen(
     }
 
     // Daecher der Zwingerhaeuser (Pyramiden-Cones wie in M2)
-    let dach = materialien.add(Color::srgb_u8(196, 74, 62));
+    let dach = materialien.add(Color::srgb_u8(222, 116, 48));
     let dach_mesh = meshes.add(
         bevy::prelude::Cone::new(2.192, 1.1)
             .mesh()
@@ -799,8 +799,8 @@ fn szene_aufbauen(
     }
 
     // Baumkronen (Cones wie in M2)
-    let blaetter_a = materialien.add(Color::srgb_u8(58, 122, 66));
-    let blaetter_b = materialien.add(Color::srgb_u8(70, 138, 74));
+    let blaetter_a = materialien.add(Color::srgb_u8(168, 120, 56));
+    let blaetter_b = materialien.add(Color::srgb_u8(212, 138, 60));
     let krone_unten_mesh = meshes.add(
         bevy::prelude::Cone::new(1.63, 1.7)
             .mesh()

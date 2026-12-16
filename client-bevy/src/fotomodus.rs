@@ -177,6 +177,7 @@ fn fotomodus_aufbauen(
     commands
         .spawn((
             FotoOverlayRoot,
+            GlobalZIndex(20),
             Node {
                 position_type: PositionType::Absolute,
                 width: percent(100),
@@ -205,7 +206,7 @@ fn fotomodus_aufbauen(
                     border_radius: BorderRadius::all(px(12.0)),
                     ..default()
                 },
-                BackgroundColor(Color::srgba_u8(15, 22, 38, 215)),
+                BackgroundColor(Color::srgba_u8(46, 32, 22, 222)),
             ))
             .with_children(|pill| {
                 pill.spawn((
@@ -215,7 +216,7 @@ fn fotomodus_aufbauen(
                         font_size: FontSize::Px(15.0),
                         ..default()
                     },
-                    TextColor(Color::WHITE),
+                    TextColor(Color::srgb_u8(248, 232, 208)),
                 ));
             });
         });
