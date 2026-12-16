@@ -4,6 +4,16 @@ Schulprojekt zur Tierheim-Verwaltung mit den Abitur-Datenstrukturen `List`, `Que
 Die Java-Logik und das Swing-Frontend `Spiel3D.java` bleiben erhalten. Der neue Bevy-Client ist ein
 zusaetzlicher 3D-Client und kommuniziert ueber TCP mit der unveraenderten Java-Logik.
 
+```
+Schicht 3 (Darstellung):   Bevy-Client (Rust)        Spiel3D (Java, parallel weiter nutzbar)
+Schicht 2 (Schnittstelle): PflegestationServer.java  (TCP, JSON-Zeilen)
+Schicht 1 (Logik):         Pflegestation, Tier, List, Queue, Stack   ← UNVERÄNDERT
+```
+
+**Regel für alle Weiterentwicklungen:** Die geschützten Dateien `Pflegestation.java`,
+`Tier.java`, `List.java`, `Queue.java`, `Stack.java` und `Testlauf.java` werden nicht veraendert.
+Es kommen nur neue Dateien dazu.
+
 ## Aktueller Umfang: Meilensteine M1 und M2
 
 - **M1:** Java-TCP-Server auf `127.0.0.1:4711`, JSON Lines (eine JSON-Nachricht pro Zeile),
@@ -12,6 +22,31 @@ zusaetzlicher 3D-Client und kommuniziert ueber TCP mit der unveraenderten Java-L
   acht Zwingerhaeusern, Baeumen, Zaun sowie WASD-/Maus-Kamera.
 - Tierdarstellung, Klick-Auswahl und das vollstaendige HUD gehoeren zu M3/M4 und sind noch nicht
   Bestandteil dieses Stands.
+
+## Projektstruktur
+
+```
+teurastamo_Pathtraced/
+├── Spiel3D.java / Koerper.java / Kamera.java   (Swing-Frontend, unveraendert)
+├── Pflegestation.java / Tier.java              (Logik, UNVERÄNDERT)
+├── List.java / Queue.java / Stack.java         (Logik, UNVERÄNDERT)
+├── Testlauf.java                               (Logik-Tests, UNVERÄNDERT)
+│
+├── server/                                     Java-Adapter (Schicht 2)
+│   ├── PflegestationServer.java                TCP-Server, Befehle → Pflegestation-Aufrufe
+│   ├── EinfachesJson.java                      minimaler JSON-Parser/Writer (ohne externe Libs)
+│   ├── start-server.sh / start-server.bat      Startskripte
+│   └── classes/                                Kompilat (nicht im Repo)
+│
+└── client-bevy/                                Bevy-Client (Schicht 3, Rust)
+    ├── Cargo.toml                              bevy 0.20.1, serde, serde_json
+    └── src/
+        ├── main.rs                             Bevy-App, Plugins, Kamera-Setup
+        ├── protokoll.rs                        serde-Structs fuer Befehle und Antworten
+        ├── net.rs                              TcpStream, JSON-Zeilen, Reconnect alle 2 s
+        ├── szene.rs                            Boden-Grid, Zwingerhaeuser, Baeume, Zaun
+        └── steuerung.rs                        WASD + Maus-Look (Pointer-Lock)
+```
 
 ## Starten
 
@@ -61,126 +96,7 @@ Befehle werden als UTF-8-kodierte JSON-Zeilen an Port `4711` gesendet:
 {"cmd":"rueckgaengig"}
 ```
 
-Jede Antwort enthaelt `ok`, `meldung` und den vollstaendigen `zustand` mit `zwinger`,
-`warteschlange` und `verlauf`. Der Server vergibt die IDs `T-01`, `T-02`, … selbst. Es gibt acht
-Plaetze mit den Indizes 0 bis 7; die Aufnahme eines neunten Tiers wird mit einer Fehlermeldung
-abgelehnt. Wie in der bisherigen Logik werden Tiere beim Entlassen aus der Liste entfernt, wodurch
-nachfolgende Tiere aufruecken.
-
-Da die Queue in `Pflegestation` privat ist und die Logik nicht veraendert werden darf, liest der
-Server sie ausschliesslich ueber die vorhandenen oeffentlichen Methoden. Dabei wird die Reihenfolge
-zweimal umgedreht und anschliessend wiederhergestellt. Queue und Behandlungsverlauf sind nach jeder
-Zustandsabfrage daher unveraendert; es wird weder Reflexion noch eine gespiegelte Zweitdatenbank
-verwendet.
-
-## Pruefen
-
-Die Logik-Tests laufen unveraendert:
-
-```sh
-javac *.java
-java Testlauf
-```
-
-Server und Client getrennt kompilieren:
-
-```sh
-javac -encoding UTF-8 -d server/classes List.java Queue.java Stack.java Tier.java Pflegestation.java server/EinfachesJson.java server/PflegestationServer.java
-cd client-bevy
-cargo check
-```
-
-Die geschuetzten Dateien `Pflegestation.java`, `Tier.java`, `List.java`, `Queue.java`, `Stack.java`
-und `Testlauf.java` wurden fuer M1/M2 nicht veraendert.
-
-# teurastamo_Pathtraced – TierheimPlus
-
-Schulprojekt: Tierheim-Verwaltung mit den Abitur-Datenstrukturen (`List`, `Queue`, `Stack`) und
-3D-Darstellung. Der aktuelle Stand ist `Spiel3D.java` (Swing-Software-Renderer).
-
-## Wichtigste Regel für alle Weiterentwicklungen
-
-Die Logik-Klassen bleiben **unangetastet**:
-
-- `Pflegestation.java`
-- `Tier.java`
-- `List.java`, `Queue.java`, `Stack.java`
-- `Testlauf.java` (Konsole-Tests der Logik)
-
-Es kommen nur **neue** Dateien dazu. Die Darstellung (`Spiel3D.java`) bleibt als einfaches
-Frontend erhalten und wird nicht gelöscht.
-
----
-
-# Plan: 3D-Client mit Bevy (Rust) über TCP-Brücke
-
-Bevy läuft nicht mit Java. Deshalb: Die Java-Logik läuft als eigener Prozess (Server), der
-Bevy-Client (Rust) ist reine 3D-Darstellung und steuert die Logik über ein Textprotokoll.
-
-```
-Schicht 3 (Darstellung):   Bevy-Client (Rust)        Spiel3D (Java, parallel weiter nutzbar)
-Schicht 2 (Schnittstelle): PflegestationServer.java  (TCP, JSON-Zeilen)
-Schicht 1 (Logik):         Pflegestation, Tier, List, Queue, Stack   ← UNVERÄNDERT
-```
-
-## 1. Ziel-Dateistruktur
-
-Neu entstehen nur die Ordner `server/` und `client-bevy/`. Bestehende Dateien bleiben
-an ihrem Platz im Root.
-
-```
-teurastamo_Pathtraced/
-├── README.md                       ← dieser Plan
-├── Spiel3D.java                    (bestehend, unverändert)
-├── Koerper.java / Kamera.java      (bestehend, unverändert)
-├── Pflegestation.java              (Logik, UNVERÄNDERT)
-├── Tier.java                       (Logik, UNVERÄNDERT)
-├── List.java / Queue.java / Stack.java  (Logik, UNVERÄNDERT)
-├── Testlauf.java                   (Logik-Tests, UNVERÄNDERT)
-│
-├── server/                         ← NEU: Java-Adapter (Schicht 2)
-│   ├── PflegestationServer.java    TCP-Server, nimmt Befehle an, ruft Pflegestation auf
-│   ├── EinfachesJson.java          minimaler JSON-Parser/Writer (ohne externe Libs)
-│   ├── start-server.sh             Startskript (javac + java)
-│   └── start-server.bat            Startskript für Windows
-│
-└── client-bevy/                    ← NEU: Bevy-Client (Schicht 3, Rust)
-    ├── Cargo.toml                  bevy, serde, serde_json
-    ├── assets/
-    │   ├── shader/
-    │   │   ├── himmel.wgsl         Sky-Gradient
-    │   │   ├── raymarch.wgsl       volumetrischer Nebel über dem Zwingerhof
-    │   │   └── pathtrace.wgsl      Compute-Pfadtracer für „Fotomodus“
-    │   └── modelle/                (optional: glTF-Tiermodelle, sonst Prozedural aus Boxen)
-    └── src/
-        ├── main.rs                 Bevy-App, Plugin-Registrierung, Kamera-Setup
-        ├── protokoll.rs            serde-Structs für Befehle und Antworten
-        ├── net.rs                  TcpStream, Senden/Empfangen (JSON-Zeilen), Reconnect
-        ├── szene.rs                Boden-Grid, 8 Zwinger, Bäume, Zaun, Tier-Figuren
-        ├── sync.rs                 System: Java-Zustand ↔ Entities abgleichen
-        ├── steuerung.rs            WASD + Maus-Look, Klick-Auswahl per Raycast
-        ├── hud.rs                  Zwingerliste, Statuszeile, Bedienungshinweise
-        └── pathtrace.rs            Compute-Pass für den Fotomodus (später)
-```
-
-## 2. Protokoll (Schicht 2 ↔ 3)
-
-TCP auf Port `4711`, **JSON Lines**: jede Nachricht eine Zeile, beendet mit `\n`.
-Nach jedem Befehl antwortet der Server mit dem vollständigen Zustand, damit der Client
-niemals raten muss.
-
-### Befehle (Client → Server)
-
-```json
-{"cmd":"zustand"}
-{"cmd":"aufnehmen","name":"Bello","alter":12,"geimpft":true,"gesundheit":7}
-{"cmd":"entlassen","platz":3}
-{"cmd":"tierarzt","platz":2}
-{"cmd":"aufrufen"}
-{"cmd":"rueckgaengig"}
-```
-
-Zuordnung zu bestehenden Methoden (keine der Methoden wird geändert):
+Zuordnung zu den bestehenden Methoden (keine davon wird geaendert):
 
 | Befehl | Aufruf in `Pflegestation` |
 |---|---|
@@ -191,7 +107,8 @@ Zuordnung zu bestehenden Methoden (keine der Methoden wird geändert):
 | `rueckgaengig` | `letzteBehandlungRueckgaengig()` |
 | `zustand` | nur lesende Aufrufe (siehe unten) |
 
-### Antwort (Server → Client)
+Jede Antwort enthaelt `ok`, `meldung` und den vollstaendigen `zustand` mit `zwinger`,
+`warteschlange` und `verlauf`:
 
 ```json
 {
@@ -210,77 +127,113 @@ Zuordnung zu bestehenden Methoden (keine der Methoden wird geändert):
 
 Bei Fehlern: `{"ok": false, "meldung": "Platz 3 ist leer.", "zustand": {...}}`.
 
-### Technische Hinweise für den Server
+Der Server vergibt die IDs `T-01`, `T-02`, … selbst. Es gibt acht Plaetze mit den Indizes 0 bis 7;
+die Aufnahme eines neunten Tiers wird mit einer Fehlermeldung abgelehnt. Wie in der bisherigen
+Logik werden Tiere beim Entlassen aus der Liste entfernt, wodurch nachfolgende Tiere aufruecken.
 
-- `getTierAusZwinger`, `sucheNachName` usw. liefern `List<Tier>`/`Tier` – mit
-  `toFirst()/hasAccess()/next()/getContent()` auslesen.
-- **Warteschlange lesen:** `Queue` hat nur `front()`/`dequeue()` (zerstörend). Der Server
-  nimmt die Queue deshalb kurz auseinander (`dequeue` alles in eine Hilfsliste) und fügt sie
-  in gleicher Reihenfolge wieder zusammen (`enqueue`). Zustand wird synchron wiederhergestellt,
-  es geht nichts verloren.
-- **Verlauf lesen:** `durchsucheVerlaufNachArt(Tier.class)` liefert den Stack-Inhalt ohne
-  Änderung – genau dafür ist die Methode da.
-- **Bekannte Grenze (dokumentieren, nicht beheben):** `aufnehmeTierInZwinger` hängt ans Ende
-  der Liste, es gibt kein „erster freier Platz“. Ein leerer Zwinger in der Mitte bleibt optisch
-  leer, neue Tiere landen immer hinten. Der Client zeigt einfach den echten Zustand.
-- IDs: Der Server verwaltet den Zähler `T-01, T-02, ...` selbst (wie in `Spiel3D.neuesTier()`),
-  damit `Tier`-Objekte eindeutig dem Client-Cache zugeordnet werden können.
-- JSON ohne externe Bibliothek: `EinfachesJson.java` (Writer + minimaler Parser) reicht für
-  flache Strukturen und hält das Projekt `javac`-kompatibel ohne Maven/Gradle.
+Da die Queue in `Pflegestation` privat ist und die Logik nicht veraendert werden darf, liest der
+Server sie ausschliesslich ueber die vorhandenen oeffentlichen Methoden. Dabei wird die Reihenfolge
+zweimal umgedreht und anschliessend wiederhergestellt. Queue und Behandlungsverlauf sind nach jeder
+Zustandsabfrage daher unveraendert; es wird weder Reflexion noch eine gespiegelte Zweitdatenbank
+verwendet. Der Behandlungsverlauf wird ueber `durchsucheVerlaufNachArt(Tier.class)` gelesen, ohne
+den Stack zu veraendern.
 
-## 3. Bevy-Client: Aufbau
+## Pruefen
 
-- **Bevy-Version:** aktuelle stabile (Bevy 0.14+), Features: `bevy_wgpu`, `bevy_pbr`, UI über `bevy_ui`.
-- **Szene (`szene.rs`):** Boden als 16×16-Grid aus Quadern (wie in `Spiel3D.baueKulisse()`),
-  8 Zwinger in Reihe mit x-Abstand 3.4, Pyramidendächer als Cone-Mesh, Bäume, Zaun.
-  Tiere zunächst prozedural aus Boxen (gleiche Proportionen wie `Spiel3D.baueTiere()`),
-  Tierfarbe aus `name.hashCode() % 360` als HSB – 1:1 wie in `tierFarbe()`.
-- **Steuerung (`steuerung.rs`):** WASD-Bewegung, Maus-Look (Pointer-Lock), Linksklick =
-  Raycast (`bevy_picking` oder eigener Strahl gegen die Zwinger-Boxen) → liefert den Platz,
-  der als `"platz"` im nächsten Befehl verwendet wird.
-- **Sync (`sync.rs`):** Nach jeder Server-Antwort den `zustand` mit den Entities abgleichen:
-  Tier-Entity spawnen/despawnen, Position/Farbe setzen, Warteschlange als Figurenreihe vor
-  dem Behandlungszimmer, Verlauf-Anzeige im HUD. Ressource `ServerZustand` als Quelle der Wahrheit.
-- **HUD (`hud.rs`):** Zwingerliste + Statuszeile + Meldungen – Gegenstück zu `hudZeichnen()`.
-- **Shader:**
-  - `raymarch.wgsl`: Fullscreen-Pass für volumetrischen Nebel (Raymarching zwischen Kamera
-    und Terrain-Distanzfeld oder einfache Höhennebel-Integration).
-  - `pathtrace.wgsl`: Compute-Shader-Pfadtracer, akkumuliert in einem Buffer, nur aktiv im
-    „Fotomodus“ (Taste F): friert die Szene ein, rendert z. B. 256 Samples/Pixel, zeigt das
-    Ergebnis als Textur. Für Echtzeit bleibt es beim normalen PBR-Renderer.
-- **DX12:** passiert automatisch – Bevy nutzt `wgpu`, das unter Windows DX12 wählt.
+Die Logik-Tests laufen unveraendert:
 
-## 4. Meilensteine
+```sh
+javac *.java
+java Testlauf
+```
 
-| # | Ziel | fertig, wenn |
-|---|---|---|
-| M1 | Java-Adapter | `javac server/*.java`, `java PflegestationServer` läuft, Befehle per `nc`/Telnet testbar, `zustand` liefert korrektes JSON |
-| M2 | Bevy-Grundgerüst | Client verbindet sich, leeres Boden-Grid + 8 Zwinger sichtbar, Kamera steuerbar |
-| M3 | Sync | `aufnehmen`/`entlassen`/`tierarzt`/`aufrufen` in Bevy sichtbar wirken, Klick wählt Zwinger |
-| M4 | Optik | Tierfiguren mit Farben, HUD, Nebel-Raymarching |
-| M5 | Bonus | Pathtracing-Fotomodus, glTF-Tiermodelle, Tag/Nacht |
+Server und Client getrennt kompilieren:
 
-Jeder Meilenstein ist einzeln nutzbar: Bis M3 ist das Spiel voll spielbar, M4/M5 sind optional.
+```sh
+javac -encoding UTF-8 -d server/classes List.java Queue.java Stack.java Tier.java Pflegestation.java server/EinfachesJson.java server/PflegestationServer.java
+cd client-bevy
+cargo check
+```
 
-## 5. Verifikation
+Manueller Durchlauf: Befehle per `nc 127.0.0.1 4711` oder Telnet senden und die Antworten auf
+`ok`/`zustand` pruefen. `git diff Pflegestation.java Tier.java List.java Queue.java Stack.java
+Testlauf.java` muss immer leer sein.
 
-- `javac *.java && java Testlauf` – Logik-Tests müssen **vor und nach** jeder Änderung
-  identisch durchlaufen (Nachweis, dass die Logik unberührt ist).
-- `javac server/*.java && java -cp server PflegestationServer` – Server-Start.
-- `cd client-bevy && cargo run` – Client-Start (Java-Server muss laufen).
-- Manueller Durchlauf: Tier aufnehmen → erscheint im letzten freien hinteren Zwinger,
-  zum Tierarzt anmelden → steht in der Warteschlange, aufrufen → wandert in den Verlauf,
-  rueckgaengig → zurück in der Warteschlange. Sichtbar in Bevy **und** im HUD.
-- `git diff Pflegestation.java Tier.java List.java Queue.java Stack.java` muss leer sein.
+## Ausblick: M3 bis M5
 
-## 6. Bewusste Grenzen
+Naechste Schritte – weiterhin ohne Aenderungen an den geschuetzten Dateien, nur neue Module im
+Bevy-Client:
 
-- Zwei Prozesse (Java + Rust) müssen beide laufen; der Client zeigt beim Fehlen des Servers
-  einen Verbindungs-Hinweis und reconnectet alle 2 s.
+- **M3 – Sync und Auswahl:** neues `sync.rs` gleicht nach jeder Server-Antwort den `zustand` mit
+  den Entities ab (Tier-Entities spawnen/despawnen, Position/Farbe). Tierfarbe wie im Swing-Frontend
+  aus `name.hashCode() % 360` als HSB. Klick-Auswahl per Raycast gegen die Zwingerhaeuser liefert
+  den Platz-Index fuer die Befehle. Protokoll bleibt unveraendert.
+- **M4 – Praxisgebaeude, HUD und Optik:** Die Klinik wird als eigenes Gebaeude in `szene.rs`
+  ergaenzt (Entwurf siehe unten). Danach `hud.rs` als Gegenstueck zu `hudZeichnen()`: Zwingerliste,
+  Statuszeile, Meldungen. Spaeter Shader-Arbeit in `assets/shader/` (WGSL): Himmel-Gradient,
+  volumetrischer Nebel per Raymarching.
+- **M5 – Bonus:** Pathtracing-Fotomodus als Compute-Shader (Taste `F`: Szene einfrieren,
+  z. B. 256 Samples/Pixel, Ergebnis als Textur), glTF-Tiermodelle, Tag/Nacht. Bevy nutzt `wgpu`
+  und waehlt unter Windows automatisch DX12; echtes Echtzeit-Pathtracing ist nicht das Ziel.
+
+### Entwurf: Praxisgebaeude
+
+Die Praxis steht zwischen Zwingerreihe (z = 0) und Zaun (z = -11), etwa bei z = -7.5, Front nach
++z zur Kamerastartposition. Alles Prozedural aus `Cuboid`-Teilen, konsistent zum bisherigen
+Szenenstil. **Alle Raeume sind begehbar**: Waende haben echte Tuer- und Durchgangsoeffnungen, die
+Kamera kann durch den Eingang, den Flur und die Tueren in jeden Raum laufen. Jeder Raum bekommt
+ein eigenes Licht (PointLight), damit Innenraeume nicht grau werden.
+
+**Grundriss (Vorschlag):**
+
+```
+        +z (vorne, zur Kamera)
+┌───────────────────────────────┐
+│  Rezeption   │   Wartebank    │   Vorderbereich (hell, Fassade mit Glas-Doppeltuer)
+├──────────────┴────────────────┤
+│            Flur               │   Verbindung nach hinten
+├───────────────┬───────────────┤
+│ Behandlungs-  │ Schlacht-     │   Rueckraum, zwei Raeume mit Tueren vom Flur
+│ zimmer (hell) │ hausraum      │
+└───────────────┴───────────────┘
+        -z (hinten)
+```
+
+- **Vorne normal:** Hell verputzte Fassade (L 238/238/234), Flachdach, Glas-Doppeltuer mittig,
+  beidseitig grosse Fenster, Schild mit rotem Kreuz ueber dem Eingang. Durch den Eingang und die
+  Fenster sieht man Rezeption und Wartebereich.
+- **Rezeption (links vorn):** weisse Theke mit Holzplatte, Monitor darauf.
+- **Wartebereich (rechts):** zwei blaue Sitzbaenke mit Lehne und Seitenteilen, zum Eingang
+  ausgerichtet.
+- **Behandlungszimmer (links hinten, normal):** Eine weisse Tuer vom Flur, sonst ganz normale
+  Klinik-Einrichtung: Untersuchungstisch (ca. 0.8 m hoch, Edelstahl-Grau), Rollhocker, weisser
+  Schrank, kleiner Waschtisch, Deckenlampe. Hier soll spaeter die normale Behandlung
+  (Tierarzt-Warteschlange, `aufrufen`, `rueckgaengig`) spielen.
+- **Schlachthausraum (rechts hinten):** Zugang durch die schwere Stahltuer im
+  Schlachthaus-Look (Stahlrahmen, rote Warnstreifen, Laufschiene, rote Signallampe). Im Raum:
+  - **Lagerboxen unter den Haeken:** An der Decke eine Schiene mit Haken; direkt unter jedem
+    Haken eine kleine Box (ca. 0.6 × 0.4 × 0.6), in der Tiere gelagert werden koennen.
+    **Anzahl = Groesse der Zwinger-Liste** (aktuell 8, `ANZAHL_ZWINGER`) – so kann jede Box
+    spaeter 1:1 einem Platz aus `Pflegestation` zugeordnet und synchronisiert werden.
+  - **Regale:** an der Wand zwei Regale mit je 3 Boeden, darauf kleine Boxen als Impfspritzen
+    und Inventar (Verbandszeug, Instrumente) – rein dekorativ fuer M4, spaeter optional an
+    Inventar-Daten koppelbar.
+  - Raum wirkt bewusst kaelter: gekachelte, blasse Wandfarbe, dunkler Boden, weniger Licht als
+    im Vorderbereich.
+- **Massangaben (Startpunkt):** Gebaeude 12 × 3 × 5 (B × H × T) auf Bodenplatte 12.4 × 5.4,
+  Wandstaerke 0.2, Eingangsoeffnung 2.0 breit / 2.4 hoch, Innenwaende mit Tueroeffnungen
+  1.0 breit / 2.1 hoch, Flur ca. 2.0 breit, Schlachttuer 2.1 × 2.2, Lagerbox ca. 0.6 × 0.4 × 0.6,
+  Regal ca. 1.8 hoch mit 3 Boeden.
+
+## Bewusste Grenzen
+
+- Zwei Prozesse (Java + Rust) muessen beide laufen; ohne Server zeigt der Client einen
+  Verbindungs-Hinweis und reconnectet alle 2 s.
+- `aufnehmeTierInZwinger` haengt ans Ende der Liste, es gibt kein „erster freier Platz“: Leere
+  Zwinger in der Mitte bleiben leer, neue Tiere landen hinten. Der Client zeigt den echten Zustand.
 - Kein echtes Echtzeit-Pathtracing – nur der Fotomodus (M5).
-- Leere Zwinger bleiben leer (siehe Protokoll-Hinweise); Belegung von ausgewählten Plätzen
-  über `tauscheTierImZwinger` wäre eine späte, optionale Erweiterung eines neuen Befehls
-  `ersetzen`.
+- Die Belegung ausgewaehlter Plaetze ueber `tauscheTierImZwinger` waere eine spaete, optionale
+  Erweiterung eines neuen Befehls `ersetzen`.
 
  !!!!!!!!! M1 und m2 sind bereits umgestetzt!!!!!!!!\
  !!!!!!geschuetzte datein nicht anfassen oder der qwuellcoed veraendern oder nur bedigt  !!!!!!!!!!
