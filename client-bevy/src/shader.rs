@@ -15,6 +15,7 @@ const HIMMEL_SHADER_HANDLE: Handle<Shader> = uuid_handle!("4f3c8e2a-91d4-4c68-8a
 
 use crate::{
     fotomodus::FotomodusStatus,
+    grafik_settings::GrafikEinstellungen,
     steuerung::SpielKamera,
     szene::SonneLicht,
 };
@@ -212,7 +213,9 @@ fn tag_nacht_steuern(
 fn himmel_und_licht_aktualisieren(
     zeit: Res<Time>,
     tag_nacht: Res<TagNachtZustand>,
+    settings: Res<GrafikEinstellungen>,
     kamera: Query<&Transform, With<SpielKamera>>,
+    mut fog_q: Query<&mut DistanceFog, With<SpielKamera>>,
     mut himmel_materialien: ResMut<Assets<HimmelMaterial>>,
     mut sonne_q: Query<(&mut DirectionalLight, &mut Transform), (With<SonneLicht>, Without<SpielKamera>)>,
     mut ambient: ResMut<GlobalAmbientLight>,
@@ -224,7 +227,7 @@ fn himmel_und_licht_aktualisieren(
     let cam_pos = kamera
         .single()
         .map(|tf| tf.translation)
-        .unwrap_or(Vec3::new(0.0, 1.75, 14.0));
+        .unwrap_or(Vec3::new(0.0, 1.75, 14.5));
 
     for (_, mat) in himmel_materialien.iter_mut() {
         mat.uniforms.sonnen_richtung = Vec4::new(dir.x, dir.y, dir.z, tag);
@@ -232,7 +235,19 @@ fn himmel_und_licht_aktualisieren(
         mat.uniforms.himmel_horizont = lin_zu_vec4(horizont);
         mat.uniforms.nebel_farbe = lin_zu_vec4(nebel);
         mat.uniforms.zeit_und_nebel.x = zeit.elapsed_secs();
+        mat.uniforms.zeit_und_nebel.y = if settings.nebel_aktiv { 0.0042 } else { 0.0 };
         mat.uniforms.kamera_pos = cam_pos.extend(1.0);
+    }
+
+    for mut fog in &mut fog_q {
+        fog.color = Color::LinearRgba(nebel);
+        fog.directional_light_color = Color::srgba(1.0, 0.82, 0.54, 0.45 * tag);
+        let vis_dist = if settings.nebel_aktiv { 88.0 } else { 10_000.0 };
+        fog.falloff = FogFalloff::from_visibility_colors(
+            vis_dist,
+            Color::LinearRgba(mix_lin(nebel, LinearRgba::rgb(0.45, 0.36, 0.28), 0.35)),
+            Color::LinearRgba(nebel),
+        );
     }
 
     clear_color.0 = Color::LinearRgba(horizont);

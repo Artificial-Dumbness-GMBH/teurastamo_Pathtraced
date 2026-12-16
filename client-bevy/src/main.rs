@@ -1,4 +1,5 @@
 mod fotomodus;
+mod grafik_settings;
 mod hud;
 mod native_upscaler;
 mod net;
@@ -8,6 +9,7 @@ mod shader;
 mod steuerung;
 mod sync;
 mod szene;
+mod texturen;
 
 use bevy::{
     prelude::*,
@@ -17,6 +19,7 @@ use bevy::{
     },
 };
 use fotomodus::FotomodusPlugin;
+use grafik_settings::GrafikSettingsPlugin;
 use hud::HudPlugin;
 use net::NetzPlugin;
 use rt_renderer::RtUpscalerPlugin;
@@ -24,6 +27,7 @@ use shader::ShaderPlugin;
 use steuerung::SteuerungPlugin;
 use sync::SyncPlugin;
 use szene::SzenePlugin;
+use texturen::TexturenPlugin;
 
 fn main() {
     #[cfg(target_os = "windows")]
@@ -53,10 +57,12 @@ fn main() {
         )
         .add_plugins((
             NetzPlugin,
+            TexturenPlugin,
             SzenePlugin,
             SteuerungPlugin,
             SyncPlugin,
             RtUpscalerPlugin,
+            GrafikSettingsPlugin,
             HudPlugin,
             ShaderPlugin,
             FotomodusPlugin,

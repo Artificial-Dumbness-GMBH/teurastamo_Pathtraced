@@ -145,24 +145,24 @@ fn eval_sky(rd: vec3<f32>, sun_disc_on: bool) -> vec3<f32> {
 }
 
 fn eval_clinic_point_lights(hit_p: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
-    // Vier Innenraumlichter der Praxis (Rezeption, Flur, Behandlung, Schlachthaus)
+    // Vier Innenraumlichter der lebensgrossen Praxis (Rezeption, Flur, Behandlung, Schlachthaus)
     let positions = array<vec3<f32>, 4>(
-        vec3<f32>(0.0, 2.75, -5.75),
-        vec3<f32>(0.0, 2.75, -7.15),
-        vec3<f32>(-3.0, 2.75, -8.9),
-        vec3<f32>(3.0, 2.75, -8.9),
+        vec3<f32>(0.0, 3.35, -7.8),
+        vec3<f32>(0.0, 3.35, -10.0),
+        vec3<f32>(-3.9, 3.35, -12.5),
+        vec3<f32>(3.9, 3.35, -12.5),
     );
     let colors = array<vec3<f32>, 4>(
-        vec3<f32>(1.0, 0.96, 0.88) * 1.4,
-        vec3<f32>(0.95, 0.95, 1.0) * 1.0,
-        vec3<f32>(0.95, 1.0, 1.0) * 1.8,
-        vec3<f32>(0.78, 0.88, 1.0) * 0.85,
+        vec3<f32>(1.0, 0.92, 0.78) * 1.7,
+        vec3<f32>(1.0, 0.94, 0.84) * 1.25,
+        vec3<f32>(0.96, 0.98, 1.0) * 2.1,
+        vec3<f32>(0.76, 0.88, 1.0) * 1.0,
     );
     var acc = vec3<f32>(0.0);
     for (var i = 0; i < 4; i = i + 1) {
         let to_l = positions[i] - hit_p;
         let dist2 = dot(to_l, to_l);
-        if (dist2 < 64.0) {
+        if (dist2 < 100.0) {
             let dist = sqrt(dist2);
             let ldir = to_l / max(dist, 1e-4);
             let ndotl = max(dot(n, ldir), 0.0);

@@ -149,22 +149,22 @@ fn eval_sky(rd: vec3<f32>, sun_disc_on: bool) -> vec3<f32> {
 
 fn eval_clinic_point_lights(hit_p: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
     let positions = array<vec3<f32>, 4>(
-        vec3<f32>(0.0, 2.75, -5.75),
-        vec3<f32>(0.0, 2.75, -7.15),
-        vec3<f32>(-3.0, 2.75, -8.9),
-        vec3<f32>(3.0, 2.75, -8.9),
+        vec3<f32>(0.0, 3.35, -7.8),
+        vec3<f32>(0.0, 3.35, -10.0),
+        vec3<f32>(-3.9, 3.35, -12.5),
+        vec3<f32>(3.9, 3.35, -12.5),
     );
     let colors = array<vec3<f32>, 4>(
-        vec3<f32>(1.0, 0.96, 0.88) * 1.45,
-        vec3<f32>(0.95, 0.95, 1.0) * 1.05,
-        vec3<f32>(0.95, 1.0, 1.0) * 1.9,
-        vec3<f32>(0.78, 0.88, 1.0) * 0.9,
+        vec3<f32>(1.0, 0.92, 0.78) * 1.7,
+        vec3<f32>(1.0, 0.94, 0.84) * 1.25,
+        vec3<f32>(0.96, 0.98, 1.0) * 2.1,
+        vec3<f32>(0.76, 0.88, 1.0) * 1.0,
     );
     var acc = vec3<f32>(0.0);
     for (var i = 0; i < 4; i = i + 1) {
         let to_l = positions[i] - hit_p;
         let dist2 = dot(to_l, to_l);
-        if (dist2 < 64.0) {
+        if (dist2 < 100.0) {
             let dist = sqrt(dist2);
             let ldir = to_l / max(dist, 1e-4);
             let ndotl = max(dot(n, ldir), 0.0);
@@ -191,6 +191,12 @@ fn eval_direct_sun(hit_p: vec3<f32>, n: vec3<f32>, rng: ptr<function, u32>) -> v
     return vec3<f32>(0.0);
 }
 
+fn micro_albedo_detail(p: vec3<f32>, n: vec3<f32>, albedo: vec3<f32>) -> vec3<f32> {
+    let uv = select(select(p.xy, p.zy, abs(n.x) > 0.5), p.xz, abs(n.y) > 0.5);
+    let g = sin(uv.x * 11.0) * cos(uv.y * 11.0) * 0.045 + sin(uv.x * 37.0 + uv.y * 29.0) * 0.025;
+    return clamp(albedo * (1.0 + g), vec3<f32>(0.0), vec3<f32>(1.0));
+}
+
 fn shade_raytracing(ro_in: vec3<f32>, rd_in: vec3<f32>, rng: ptr<function, u32>) -> vec4<f32> {
     let hit = trace_scene(ro_in, rd_in, INF);
     if (hit.box_idx < 0) {
@@ -200,7 +206,7 @@ fn shade_raytracing(ro_in: vec3<f32>, rd_in: vec3<f32>, rng: ptr<function, u32>)
     let mat = load_box(u32(hit.box_idx));
     let hit_p = ro_in + rd_in * hit.t;
     let n = hit.normal;
-    let albedo = mat.albedo.rgb;
+    let albedo = micro_albedo_detail(hit_p, n, mat.albedo.rgb);
     let emissive = mat.albedo.w;
     let roughness = clamp(mat.min_p.w, 0.04, 1.0);
     let metallic = clamp(mat.max_p.w, 0.0, 1.0);
@@ -264,7 +270,7 @@ fn shade_pathtracing(ro_in: vec3<f32>, rd_in: vec3<f32>, rng: ptr<function, u32>
         let mat = load_box(u32(hit.box_idx));
         let hit_p = ro + rd * hit.t;
         let n = hit.normal;
-        let albedo = mat.albedo.rgb;
+        let albedo = micro_albedo_detail(hit_p, n, mat.albedo.rgb);
         let emissive = mat.albedo.w;
         let roughness = clamp(mat.min_p.w, 0.04, 1.0);
         let metallic = clamp(mat.max_p.w, 0.0, 1.0);

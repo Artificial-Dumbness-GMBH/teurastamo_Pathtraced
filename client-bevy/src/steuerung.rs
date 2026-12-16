@@ -1,5 +1,7 @@
 use bevy::{
+    core_pipeline::tonemapping::Tonemapping,
     input::mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll},
+    post_process::bloom::Bloom,
     prelude::*,
     window::{CursorGrabMode, CursorOptions, PrimaryWindow},
 };
@@ -26,9 +28,21 @@ impl Plugin for SteuerungPlugin {
 fn kamera_erzeugen(mut commands: Commands) {
     commands.spawn((
         Camera3d::default(),
-        // Startposition so gewaehlt, dass man direkt ueber den Hof und durch den
-        // Praxiseingang (2.4 m hoch) in alle Raeume laufen kann.
-        Transform::from_xyz(0.0, 1.75, 14.0).looking_at(Vec3::new(0.0, 1.3, 0.0), Vec3::Y),
+        Tonemapping::AcesFitted,
+        Bloom::NATURAL,
+        Msaa::Sample4,
+        DistanceFog {
+            color: Color::srgba(0.92, 0.72, 0.50, 1.0),
+            directional_light_color: Color::srgba(1.0, 0.84, 0.56, 0.45),
+            directional_light_exponent: 24.0,
+            falloff: FogFalloff::from_visibility_colors(
+                85.0,
+                Color::srgb(0.62, 0.48, 0.36),
+                Color::srgb(0.94, 0.74, 0.52),
+            ),
+        },
+        // Lebensgrosse Augenhöhe (1.75 m) auf dem Hof vor dem Klinik-Vorplatz
+        Transform::from_xyz(0.0, 1.75, 14.5).looking_at(Vec3::new(0.0, 1.5, -2.0), Vec3::Y),
         SpielKamera,
     ));
 }

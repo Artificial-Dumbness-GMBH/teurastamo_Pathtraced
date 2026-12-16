@@ -23,11 +23,14 @@ Es kommen nur neue Dateien dazu.
 - **M3:** Live-Synchronisation (`sync.rs`) aller belegten Zwinger inkl. prozeduraler 3D-Tiere
   mit `name.hashCode() % 360` HSB-Farbgebung, Ray-AABB-Klickauswahl auf Zwingerhaeuser,
   Auswahlrahmen und Tastatur-Befehle (`N`, `X`, `T`, `Space`, `U`, `1-8`).
-- **M4:** Begehbares **Praxisgebaeude** (Rezeption, Wartebank, Flur, Behandlungszimmer mit
-  Untersuchungstisch/Schrank/Waschtisch, Schlachthausraum mit Stahltuer, Decken-Laufschiene,
-  8 Haken + 1:1 synchronisierten Lagerboxen und Inventar-Regalen sowie Raum-PointLights),
-  vollstaendiges **HUD** (`hud.rs`) und **WGSL-Himmelshader** (`assets/shader/himmel.wgsl`) mit
-  Himmelsgradient, Wolken und volumetrischem Nebel per Raymarching.
+- **M4:** Lebensgrosses, begehbares **Praxisgebaeude** (`16 × 3,6 × 8 m` auf `16,8 × 8,8 m`-Fundament:
+  Rezeption, Wartebank, Flur, Behandlungszimmer mit hydraulischem Edelstahl-Tisch/Schrank/Waschtisch,
+  Schlachthausraum mit Stahltuer, Decken-Laufschiene, 8 Haken + 1:1 synchronisierten `0,60 × 0,45 × 0,60 m`
+  Lagerboxen und 3-Boeden-Regalen), prozedurale **256×256-PBR-Texturen** (`texturen.rs`: Albedo,
+  Sobel-Normal-Map, Metallic-Roughness für Gras, Hofpflaster, Putz, Ziegel, Holz, Kacheln, Beton,
+  Edelstahl, Baumrinde, Laub und Tierfell), PBR-Post-Processing (`ACES` Tonemapping, `Bloom::NATURAL`,
+  `4x MSAA`, `4-Cascade Shadows`, `DistanceFog`) sowie interaktives **Grafik-Menue (`F1`)**,
+  **HUD** (`hud.rs`) und **WGSL-Himmelshader** (`assets/shader/himmel.wgsl`).
 - **M5:** Echtzeit-**Raytracing** und **Pathtracing** (`rt_renderer.rs` + `assets/shader/rt_realtime.wgsl`,
   Taste `R`) auf nativem DX12 mit dynamischer Unterstuetzung fuer **AMD FSR 3.1.6**, **AMD FSR 4.1.1**
   und **Intel XeSS 2.0** (`native_upscaler.rs`, Taste `G`/`H`, automatischer WGSL-TSR-Fallback über
@@ -61,8 +64,10 @@ teurastamo_Pathtraced/
         ├── protokoll.rs                        serde-Structs fuer Befehle und Antworten
         ├── net.rs                              TcpStream, JSON-Zeilen, Reconnect alle 2 s
         ├── szene.rs                            Boden-Grid, Zwinger, Praxisgebaeude, Baeume, Zaun
-        ├── steuerung.rs                        WASD, Q/E, Hoehe, Pointer-Lock
-        ├── sync.rs                             Tier-Sync, HSB-Farben, Raycast-Auswahl, Befehle
+        ├── steuerung.rs                        WASD, Q/E, Hoehe, Pointer-Lock, ACES/Bloom/Fog
+        ├── texturen.rs                         256x256 PBR-Texturen (Albedo, Normal, Roughness)
+        ├── grafik_settings.rs                  F1 Grafik-Menue, F2 Presets, Bloom & Nebel
+        ├── sync.rs                             Anatomische PBR-Tiere, Raycast-Auswahl, Befehle
         ├── native_upscaler.rs                  DX12-FFI fuer FSR 3.1.6, FSR 4.1.1 & XeSS 2.0
         ├── rt_renderer.rs                      Echtzeit-RT/PT-Pipeline & Upscaler-Steuerung
         ├── hud.rs                              Zwingerliste, Grafik-Panel (FPS/Upscaler), Status
@@ -117,6 +122,9 @@ Client alle zwei Sekunden erneut zu verbinden.
 | `R` | Rendermodus wechseln: `Raster` → `Echtzeit-RT` → `Echtzeit-PT` |
 | `G` | Upscaler wechseln: `Aus (Nativ)` → `FSR 3.1.6` → `FSR 4.1.1` → `XeSS 2.0` |
 | `H` | Upscaling-Qualitaet wechseln: `Quality` → `Balanced` → `Performance` → `NativeAA` |
+| `F1` | Grafik- & PBR-Einstellungsmenue oeffnen / schliessen |
+| `F2` | Grafik-Preset wechseln: `Ultra` → `Hoch` → `Mittel` → `Performance` |
+| `B` / `O` | HDR-Bloom (`B`) bzw. Atmosphaerischen Nebel (`O`) ein-/ausschalten |
 | `F` | Pathtracing-Fotomodus (256 Samples/Pixel) starten / beenden |
 | `P` | Im Fotomodus gerendertes Bild als `.ppm` in `client-bevy/fotos/` speichern |
 

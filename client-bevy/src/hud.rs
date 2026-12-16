@@ -5,6 +5,7 @@ use bevy::{
 
 use crate::{
     fotomodus::FotomodusStatus,
+    grafik_settings::GrafikEinstellungen,
     native_upscaler::UpscalerModus,
     net::{NetzClient, VerbindungsStatus},
     rt_renderer::{RenderModus, RtStatus, DISPLAY_H, DISPLAY_W},
@@ -210,7 +211,7 @@ fn hud_aufbauen(mut commands: Commands) {
                 ));
                 bar.spawn((
                     Text::new(
-                        "WASD laufen | Q/E oder Maus | V Hoehe | 1-8/Klick Platz | N/X/T/Space/U | R: Raster/RT/PT | G: FSR3.1.6/4.1.1/XeSS | H: Qualitaet | L: Tag/Nacht | F: Foto",
+                        "WASD laufen | Q/E/Maus | V Hoehe | 1-8/Klick | N/X/T/Space/U | R: RT/PT | G: FSR/XeSS | H: Qualitaet | F1: Grafik-Menue | F2: Preset | L: Tag/Nacht | F: Foto",
                     ),
                     klein_font,
                     TextColor(Color::srgb_u8(214, 186, 154)),
@@ -401,6 +402,7 @@ fn hud_status_aktualisieren(
     netz: Res<NetzClient>,
     fotomodus: Res<FotomodusStatus>,
     rt_status: Res<RtStatus>,
+    settings: Res<GrafikEinstellungen>,
     mut status_q: Query<
         (&mut Text, &mut TextColor),
         (
@@ -469,7 +471,8 @@ fn hud_status_aktualisieren(
     let ms = dt * 1000.0;
     let grafik_text = if rt_status.modus == RenderModus::Raster {
         format!(
-            "Render: Raster | {fps:.0} FPS ({ms:.1} ms)\n[R] Echtzeit-RT/PT aktivieren\n[G] {} | [H] {}",
+            "Render: Raster ({}) | {fps:.0} FPS ({ms:.1} ms)\n[F1] Grafik-Menue | [F2] Preset\n[R] RT/PT | [G] {} ({})",
+            settings.preset.name(),
             rt_status.upscaler.name(),
             rt_status.qualitaet.name()
         )
@@ -484,8 +487,9 @@ fn hud_status_aktualisieren(
             )
         };
         format!(
-            "Render: {} | {fps:.0} FPS ({ms:.1} ms)\nUpscaler: {up_name}\nBackend: {}\nAufloesung: {}x{} -> {}x{}",
+            "Render: {} ({}) | {fps:.0} FPS ({ms:.1} ms)\nUpscaler: {up_name}\nBackend: {}\nAufloesung: {}x{} -> {}x{} | [F1] Menue",
             rt_status.modus.name(),
+            settings.preset.name(),
             rt_status.backend_text(),
             rt_status.render_w,
             rt_status.render_h,
