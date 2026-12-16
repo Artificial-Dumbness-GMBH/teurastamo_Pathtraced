@@ -5,6 +5,7 @@ use bevy::{
 
 use crate::{
     animationen::SchlagFeedback,
+    audio::AudioStatus,
     fotomodus::FotomodusStatus,
     grafik_settings::GrafikEinstellungen,
     native_upscaler::UpscalerModus,
@@ -218,7 +219,7 @@ fn hud_aufbauen(mut commands: Commands) {
                 ));
                 bar.spawn((
                     Text::new(
-                        "WASD laufen | Q/E/Maus | K/LMB: Klaps | V Hoehe | 1-8/Klick | N/X/T/Space/U | R: RT/PT | F3: Denoiser | G: FSR/XeSS | H: Qualitaet | F1/F2: Grafik | L: Tag/Nacht | F: Foto",
+                        "WASD | Maus | K/LMB: Klaps | M: Sound | V: Hoehe | 1-8/Klick | N/X/T/Space/U | R: RT/PT | F3: Denoiser | G/H: FSR/XeSS | F1/F2 | L | F: Foto",
                     ),
                     klein_font,
                     TextColor(Color::srgb_u8(214, 186, 154)),
@@ -404,9 +405,8 @@ fn hud_panel_aktualisieren(
     }
 
     let verbindungs_text = match netz.status {
-        VerbindungsStatus::Verbindet => "verbindet …",
-        VerbindungsStatus::Verbunden => "verbunden",
-        VerbindungsStatus::Getrennt => "getrennt",
+        VerbindungsStatus::Lokal => "lokal: List/Queue/Stack",
+        VerbindungsStatus::Verbunden => "Java-Server verbunden",
     };
     let tageszeit = tag_nacht.label();
     for mut text in &mut kopf_q {
@@ -497,6 +497,7 @@ fn hud_status_aktualisieren(
     fotomodus: Res<FotomodusStatus>,
     rt_status: Res<RtStatus>,
     settings: Res<GrafikEinstellungen>,
+    audio_status: Res<AudioStatus>,
     mut status_q: Query<
         (&mut Text, &mut TextColor),
         (
@@ -545,9 +546,8 @@ fn hud_status_aktualisieren(
     for (mut text, mut color) in &mut status_q {
         let meldung = if netz.letzte_meldung.is_empty() {
             match netz.status {
-                VerbindungsStatus::Verbindet => "Suche Java-Server auf 127.0.0.1:4711 …",
-                VerbindungsStatus::Verbunden => "Verbunden.",
-                VerbindungsStatus::Getrennt => "Server nicht erreichbar – Reconnect alle 2 s …",
+                VerbindungsStatus::Lokal => "Lokaler Modus (List / Queue / Stack aktiv).",
+                VerbindungsStatus::Verbunden => "Mit Java-Server verbunden.",
             }
         } else {
             &netz.letzte_meldung
@@ -568,9 +568,16 @@ fn hud_status_aktualisieren(
     } else {
         "Aus (F3)"
     };
+    let ton_label = if audio_status.stumm {
+        "Aus (M)"
+    } else if audio_status.custom_wav {
+        "Custom WAV (M)"
+    } else {
+        "An (M)"
+    };
     let grafik_text = if rt_status.modus == RenderModus::Raster {
         format!(
-            "Render: Raster ({}) | {fps:.0} FPS ({ms:.1} ms)\n[F1] Grafik-Menue | [F2] Preset\n[R] RT/PT | [G] {} ({})",
+            "Render: Raster ({}) | {fps:.0} FPS ({ms:.1} ms)\n[F1] Grafik-Menue | [F2] Preset | Sound: {ton_label}\n[R] RT/PT | [G] {} ({})",
             settings.preset.name(),
             rt_status.upscaler.name(),
             rt_status.qualitaet.name()
@@ -586,7 +593,7 @@ fn hud_status_aktualisieren(
             )
         };
         format!(
-            "Render: {} ({}) | {fps:.0} FPS ({ms:.1} ms)\nUpscaler: {up_name} | Denoiser: {dn_label}\nBackend: {}\nAufloesung: {}x{} -> {}x{} | [F1] Menue",
+            "Render: {} ({}) | {fps:.0} FPS ({ms:.1} ms)\nUpscaler: {up_name} | Denoiser: {dn_label}\nBackend: {} | Sound: {ton_label}\nAufloesung: {}x{} -> {}x{} | [F1] Menue",
             rt_status.modus.name(),
             settings.preset.name(),
             rt_status.backend_text(),

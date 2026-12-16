@@ -1,8 +1,10 @@
 mod animationen;
+mod audio;
 mod figuren;
 mod fotomodus;
 mod grafik_settings;
 mod hud;
+mod lokale_station;
 mod native_upscaler;
 mod net;
 mod protokoll;
@@ -14,6 +16,7 @@ mod szene;
 mod texturen;
 
 use animationen::AnimationenPlugin;
+use audio::AudioPlugin;
 use bevy::{
     prelude::*,
     render::{
@@ -65,6 +68,7 @@ fn main() {
             SzenePlugin,
             FigurenPlugin,
             AnimationenPlugin,
+            AudioPlugin,
             SteuerungPlugin,
             SyncPlugin,
             RtUpscalerPlugin,

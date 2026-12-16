@@ -3,7 +3,7 @@ use std::{
     net::{SocketAddr, TcpStream},
     sync::{
         mpsc::{self, Receiver, Sender},
-        Mutex,
+        Arc, Mutex,
     },
     thread,
     time::Duration,
@@ -11,24 +11,25 @@ use std::{
 
 use bevy::{prelude::*, window::PrimaryWindow};
 
-use crate::protokoll::{Befehl, ServerAntwort, StationZustand};
+use crate::{
+    lokale_station::LokalePflegestation,
+    protokoll::{Befehl, ServerAntwort, StationZustand},
+};
 
 const SERVER_ADRESSE: &str = "127.0.0.1:4711";
-const WIEDERVERBINDEN_NACH: Duration = Duration::from_secs(2);
+const WIEDERVERBINDEN_NACH: Duration = Duration::from_secs(5);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum VerbindungsStatus {
-    Verbindet,
+    Lokal,
     Verbunden,
-    Getrennt,
 }
 
 impl VerbindungsStatus {
     fn als_text(self) -> &'static str {
         match self {
-            Self::Verbindet => "Server wird gesucht",
-            Self::Verbunden => "verbunden",
-            Self::Getrennt => "getrennt – neuer Versuch in 2 s",
+            Self::Lokal => "Lokal (List / Queue / Stack)",
+            Self::Verbunden => "Java-Server verbunden",
         }
     }
 }
@@ -36,6 +37,8 @@ impl VerbindungsStatus {
 #[derive(Resource)]
 pub struct NetzClient {
     befehle_tx: Sender<Befehl>,
+    lokal_tx: Sender<ServerAntwort>,
+    lokale_station: Arc<Mutex<LokalePflegestation>>,
     antworten_rx: Mutex<Receiver<ServerAntwort>>,
     status_rx: Mutex<Receiver<VerbindungsStatus>>,
     pub status: VerbindungsStatus,
@@ -47,7 +50,15 @@ pub struct NetzClient {
 
 impl NetzClient {
     pub fn senden(&self, befehl: Befehl) -> Result<(), mpsc::SendError<Befehl>> {
-        self.befehle_tx.send(befehl)
+        if self.status == VerbindungsStatus::Verbunden {
+            self.befehle_tx.send(befehl)
+        } else {
+            if let Ok(mut st) = self.lokale_station.lock() {
+                let antwort = st.verarbeite(&befehl);
+                let _ = self.lokal_tx.send(antwort);
+            }
+            Ok(())
+        }
     }
 }
 
@@ -59,17 +70,24 @@ impl Plugin for NetzPlugin {
         let (antworten_tx, antworten_rx) = mpsc::channel();
         let (status_tx, status_rx) = mpsc::channel();
 
+        let mut start_station = LokalePflegestation::mit_beispiel_tieren();
+        let init_antwort = start_station.verarbeite(&Befehl::Zustand);
+        let lokale_station = Arc::new(Mutex::new(start_station));
+        let lokal_tx = antworten_tx.clone();
+
         thread::spawn(move || netzschleife(befehle_rx, antworten_tx, status_tx));
 
         app.insert_resource(NetzClient {
             befehle_tx,
+            lokal_tx,
+            lokale_station,
             antworten_rx: Mutex::new(antworten_rx),
             status_rx: Mutex::new(status_rx),
-            status: VerbindungsStatus::Verbindet,
-            letzte_ok: true,
-            letzte_meldung: String::from("Suche Server …"),
-            letzter_zustand: None,
-            zustand_version: 0,
+            status: VerbindungsStatus::Lokal,
+            letzte_ok: init_antwort.ok,
+            letzte_meldung: init_antwort.meldung,
+            letzter_zustand: Some(init_antwort.zustand),
+            zustand_version: 1,
         })
         .add_systems(
             Update,
@@ -145,19 +163,18 @@ fn netzschleife(
         .expect("Die feste Serveradresse muss gueltig sein");
 
     loop {
-        let _ = status_tx.send(VerbindungsStatus::Verbindet);
-        match TcpStream::connect_timeout(&adresse, Duration::from_secs(2)) {
+        match TcpStream::connect_timeout(&adresse, Duration::from_millis(450)) {
             Ok(stream) => {
                 let _ = status_tx.send(VerbindungsStatus::Verbunden);
                 info!("Mit Java-Server {} verbunden", SERVER_ADRESSE);
                 if let Err(fehler) = verbindung_bearbeiten(stream, &befehle_rx, &antworten_tx) {
                     warn!("Netzwerkverbindung beendet: {}", fehler);
                 }
-                let _ = status_tx.send(VerbindungsStatus::Getrennt);
+                let _ = status_tx.send(VerbindungsStatus::Lokal);
             }
             Err(fehler) => {
-                let _ = status_tx.send(VerbindungsStatus::Getrennt);
-                warn!("Java-Server nicht erreichbar: {}", fehler);
+                let _ = status_tx.send(VerbindungsStatus::Lokal);
+                debug!("Java-Server nicht aktiv (nutze lokale Station): {}", fehler);
             }
         }
         thread::sleep(WIEDERVERBINDEN_NACH);

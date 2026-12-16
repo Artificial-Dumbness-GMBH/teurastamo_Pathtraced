@@ -117,6 +117,7 @@ impl SchlagbaresTier {
 pub struct SchlagFeedback {
     pub meldung: Option<(String, f32)>,
     pub schwung_timer: f32,
+    pub bonk_zaehler: u32,
 }
 
 pub struct AnimationenPlugin;
@@ -339,6 +340,7 @@ fn tier_schlagen_und_reaktion(
                 if let Some((mut tier, _)) = tiere_q.iter_mut().nth(hit_idx) {
                     tier.treffer_timer = 0.85;
                     tier.treffer_anzahl += 1;
+                    feedback.bonk_zaehler = feedback.bonk_zaehler.wrapping_add(1);
                     let mut dir = Vec3::new(cam_fwd.x, 0.0, cam_fwd.z);
                     if dir.length_squared() < 1e-4 {
                         dir = Vec3::NEG_Z;

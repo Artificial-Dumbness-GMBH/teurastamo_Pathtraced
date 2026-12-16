@@ -61,16 +61,21 @@ teurastamo_Pathtraced/
 │
 └── client-bevy/                                Bevy-Client (Schicht 3, Rust)
     ├── Cargo.toml                              bevy 0.20.1 (3d + ui), serde, serde_json
-    ├── assets/shader/
-    │   ├── denoiser.wgsl                       Temporal Reprojection + 2-Pass Edge-Aware A-Trous
-    │   ├── himmel.wgsl                         Himmel-Gradient, Wolken & volumetrischer Nebel
-    │   ├── pathtracer.wgsl                     Fotomodus-Pathtracer (256 spp, Cook-Torrance GGX)
-    │   ├── rt_realtime.wgsl                    Echtzeit-RT/PT (GGX-PBR + Motion Vectors)
-    │   └── upscaler.wgsl                       WGSL-TSR & HDR->ACES-Tonemapping
+    ├── assets/
+    │   ├── shader/
+    │   │   ├── denoiser.wgsl                   Temporal Reprojection + 2-Pass Edge-Aware A-Trous
+    │   │   ├── himmel.wgsl                     Himmel-Gradient, Wolken & volumetrischer Nebel
+    │   │   ├── pathtracer.wgsl                 Fotomodus-Pathtracer (256 spp, Cook-Torrance GGX)
+    │   │   ├── rt_realtime.wgsl                Echtzeit-RT/PT (GGX-PBR + Motion Vectors)
+    │   │   └── upscaler.wgsl                   WGSL-TSR & HDR->ACES-Tonemapping
+    │   └── sounds/
+    │       └── patrick_kapustochka.wav         3D-Meme-Sound ("Petryk! Kapustochka!")
     └── src/
         ├── main.rs                             Bevy-App (DX12) & Plugin-Registrierung
         ├── protokoll.rs                        serde-Structs fuer Befehle und Antworten
-        ├── net.rs                              TcpStream, JSON-Zeilen, Reconnect alle 2 s
+        ├── lokale_station.rs                   Eingebaute Abitur-List/Queue/Stack-Logik
+        ├── net.rs                              TcpStream + automatischer lokaler Station-Fallback
+        ├── audio.rs                            3D-Audio fuer Patrick Kapustochka & *BONK*-SFX
         ├── szene.rs                            Hofanlage, Zwinger, Klinik + Schlachthaus, Details
         ├── figuren.rs                          5 Tierarten (PBR-Anatomie), NPCs & Hof-Tiere
         ├── animationen.rs                      Patrouille, Atmen, Warnleuchte, Haken, Wind, EKG
@@ -121,6 +126,7 @@ Client alle zwei Sekunden erneut zu verbinden.
 | `Shift` | Schneller bewegen |
 | `PageUp` / `PageDown` / Mausrad | Kamerahoehe anpassen |
 | `K` / Linksklick (gesperrt) | Naechstes Tier / Patrick Kapustochka im Blickfeld schlagen (*BONK!*) |
+| `M` | 3D-Audio (Patrick-Kapustochka-Sound & `*BONK!*`-SFX) stummschalten |
 | `V` | Zwischen Augenhoehe (1,65 m) und Uebersicht (7,5 m) wechseln |
 | `Esc` | Mauszeiger wieder freigeben |
 | `1`–`8` | Zwingerplatz 1–8 direkt auswaehlen |
