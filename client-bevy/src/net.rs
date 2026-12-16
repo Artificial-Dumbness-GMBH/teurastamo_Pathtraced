@@ -39,11 +39,12 @@ pub struct NetzClient {
     antworten_rx: Mutex<Receiver<ServerAntwort>>,
     status_rx: Mutex<Receiver<VerbindungsStatus>>,
     pub status: VerbindungsStatus,
+    pub letzte_ok: bool,
     pub letzte_meldung: String,
     pub letzter_zustand: Option<StationZustand>,
+    pub zustand_version: u64,
 }
 
-#[allow(dead_code)] // Wird von den Spielbefehlen ab M3 verwendet.
 impl NetzClient {
     pub fn senden(&self, befehl: Befehl) -> Result<(), mpsc::SendError<Befehl>> {
         self.befehle_tx.send(befehl)
@@ -65,8 +66,10 @@ impl Plugin for NetzPlugin {
             antworten_rx: Mutex::new(antworten_rx),
             status_rx: Mutex::new(status_rx),
             status: VerbindungsStatus::Verbindet,
-            letzte_meldung: String::new(),
+            letzte_ok: true,
+            letzte_meldung: String::from("Suche Server …"),
             letzter_zustand: None,
+            zustand_version: 0,
         })
         .add_systems(
             Update,
@@ -113,8 +116,10 @@ fn netz_aktualisieren(mut netz: ResMut<NetzClient>) {
             antwort.zustand.warteschlange.len(),
             antwort.zustand.verlauf.len()
         );
+        netz.letzte_ok = antwort.ok;
         netz.letzte_meldung = antwort.meldung;
         netz.letzter_zustand = Some(antwort.zustand);
+        netz.zustand_version = netz.zustand_version.wrapping_add(1);
     }
 }
 

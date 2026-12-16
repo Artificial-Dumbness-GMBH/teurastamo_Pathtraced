@@ -14,14 +14,23 @@ Schicht 1 (Logik):         Pflegestation, Tier, List, Queue, Stack   ← UNVERÄ
 `Tier.java`, `List.java`, `Queue.java`, `Stack.java` und `Testlauf.java` werden nicht veraendert.
 Es kommen nur neue Dateien dazu.
 
-## Aktueller Umfang: Meilensteine M1 und M2
+## Aktueller Umfang: Meilensteine M1 bis M5
 
 - **M1:** Java-TCP-Server auf `127.0.0.1:4711`, JSON Lines (eine JSON-Nachricht pro Zeile),
   vollstaendiger Stationszustand nach jedem Befehl und Startskripte fuer Windows/Linux.
 - **M2:** Bevy-0.20.1-Client mit automatischer Verbindung und Wiederverbindung, 16×16-Boden-Grid,
   acht Zwingerhaeusern, Baeumen, Zaun sowie WASD-/Maus-Kamera.
-- Tierdarstellung, Klick-Auswahl und das vollstaendige HUD gehoeren zu M3/M4 und sind noch nicht
-  Bestandteil dieses Stands.
+- **M3:** Live-Synchronisation (`sync.rs`) aller belegten Zwinger inkl. prozeduraler 3D-Tiere
+  mit `name.hashCode() % 360` HSB-Farbgebung, Ray-AABB-Klickauswahl auf Zwingerhaeuser,
+  Auswahlrahmen und Tastatur-Befehle (`N`, `X`, `T`, `Space`, `U`, `1-8`).
+- **M4:** Begehbares **Praxisgebaeude** (Rezeption, Wartebank, Flur, Behandlungszimmer mit
+  Untersuchungstisch/Schrank/Waschtisch, Schlachthausraum mit Stahltuer, Decken-Laufschiene,
+  8 Haken + 1:1 synchronisierten Lagerboxen und Inventar-Regalen sowie Raum-PointLights),
+  vollstaendiges **HUD** (`hud.rs`) und **WGSL-Himmelshader** (`assets/shader/himmel.wgsl`) mit
+  Himmelsgradient, Wolken und volumetrischem Nebel per Raymarching.
+- **M5:** GPU-Compute-**Pathtracing-Fotomodus** (`fotomodus.rs` + `assets/shader/pathtracer.wgsl`)
+  mit progressiver Akkumulation bis 256 Samples/Pixel (Taste `F`), PPM-Export (Taste `P`) sowie
+  **Tag-/Nacht-Zyklus** (Taste `L`).
 
 ## Projektstruktur
 
@@ -39,13 +48,20 @@ teurastamo_Pathtraced/
 │   └── classes/                                Kompilat (nicht im Repo)
 │
 └── client-bevy/                                Bevy-Client (Schicht 3, Rust)
-    ├── Cargo.toml                              bevy 0.20.1, serde, serde_json
+    ├── Cargo.toml                              bevy 0.20.1 (3d + ui), serde, serde_json
+    ├── assets/shader/
+    │   ├── himmel.wgsl                         Himmel-Gradient, Wolken & volumetrischer Nebel
+    │   └── pathtracer.wgsl                     Monte-Carlo-Pathtracing-Compute-Shader
     └── src/
-        ├── main.rs                             Bevy-App, Plugins, Kamera-Setup
+        ├── main.rs                             Bevy-App & Plugin-Registrierung
         ├── protokoll.rs                        serde-Structs fuer Befehle und Antworten
         ├── net.rs                              TcpStream, JSON-Zeilen, Reconnect alle 2 s
-        ├── szene.rs                            Boden-Grid, Zwingerhaeuser, Baeume, Zaun
-        └── steuerung.rs                        WASD + Maus-Look (Pointer-Lock)
+        ├── szene.rs                            Boden-Grid, Zwinger, Praxisgebaeude, Baeume, Zaun
+        ├── steuerung.rs                        WASD, Q/E, Hoehe, Pointer-Lock
+        ├── sync.rs                             Tier-Sync, HSB-Farben, Raycast-Auswahl, Befehle
+        ├── hud.rs                              Zwingerliste, Warteschlange, Verlauf, Statuszeile
+        ├── shader.rs                           HimmelMaterial & Tag-/Nacht-Zyklus
+        └── fotomodus.rs                        Compute-Pathtracer (256 spp) & Foto-Export
 ```
 
 ## Starten
@@ -70,18 +86,30 @@ cargo run
 ```
 
 Der Client verbindet sich automatisch und sendet `zustand`. Der Verbindungsstatus steht im
-Fenstertitel. Falls der Server fehlt oder die Verbindung abbricht, versucht der Client alle zwei
-Sekunden erneut zu verbinden.
+Fenstertitel sowie im HUD. Falls der Server fehlt oder die Verbindung abbricht, versucht der
+Client alle zwei Sekunden erneut zu verbinden.
 
-### Kamera
+### Steuerung & Befehle
 
 | Eingabe | Funktion |
 |---|---|
-| Linksklick | Mauszeiger fuer Maus-Look sperren |
-| Maus | Umsehen |
-| `W` `A` `S` `D` | Ueber den Hof bewegen |
+| Linksklick (auf Zwinger) | Zwinger-Platz auswaehlen (per Raycast) |
+| Linksklick (frei) / Rechtsklick | Mauszeiger fuer Maus-Look sperren / freigeben |
+| Maus / `Q` `E` | Umsehen / Kamera drehen |
+| `W` `A` `S` `D` | Ueber den Hof und durch das Praxisgebaeude laufen |
 | `Shift` | Schneller bewegen |
+| `PageUp` / `PageDown` / Mausrad | Kamerahoehe anpassen |
+| `V` | Zwischen Laufhoehe (1,65 m) und Uebersicht (4,5 m) wechseln |
 | `Esc` | Mauszeiger wieder freigeben |
+| `1`–`8` | Zwingerplatz 1–8 direkt auswaehlen |
+| `N` | Neues Tier aufnehmen |
+| `X` | Tier aus ausgewaehltem Zwinger entlassen |
+| `T` | Tier aus ausgewaehltem Zwinger beim Tierarzt anmelden |
+| `Leertaste` | Naechstes Tier aus der Warteschlange aufrufen |
+| `U` | Letzte Behandlung rueckgaengig machen |
+| `L` | Tag / Nacht / automatischen Tageszyklus umschalten |
+| `F` | Pathtracing-Fotomodus (256 Samples/Pixel) starten / beenden |
+| `P` | Im Fotomodus gerendertes Bild als `.ppm` in `client-bevy/fotos/` speichern |
 
 ## Protokoll
 
@@ -147,83 +175,18 @@ javac *.java
 java Testlauf
 ```
 
-Server und Client getrennt kompilieren:
+Server und Client getrennt kompilieren und testen:
 
 ```sh
 javac -encoding UTF-8 -d server/classes List.java Queue.java Stack.java Tier.java Pflegestation.java server/EinfachesJson.java server/PflegestationServer.java
 cd client-bevy
 cargo check
+cargo test
 ```
 
 Manueller Durchlauf: Befehle per `nc 127.0.0.1 4711` oder Telnet senden und die Antworten auf
 `ok`/`zustand` pruefen. `git diff Pflegestation.java Tier.java List.java Queue.java Stack.java
 Testlauf.java` muss immer leer sein.
-
-## Ausblick: M3 bis M5
-
-Naechste Schritte – weiterhin ohne Aenderungen an den geschuetzten Dateien, nur neue Module im
-Bevy-Client:
-
-- **M3 – Sync und Auswahl:** neues `sync.rs` gleicht nach jeder Server-Antwort den `zustand` mit
-  den Entities ab (Tier-Entities spawnen/despawnen, Position/Farbe). Tierfarbe wie im Swing-Frontend
-  aus `name.hashCode() % 360` als HSB. Klick-Auswahl per Raycast gegen die Zwingerhaeuser liefert
-  den Platz-Index fuer die Befehle. Protokoll bleibt unveraendert.
-- **M4 – Praxisgebaeude, HUD und Optik:** Die Klinik wird als eigenes Gebaeude in `szene.rs`
-  ergaenzt (Entwurf siehe unten). Danach `hud.rs` als Gegenstueck zu `hudZeichnen()`: Zwingerliste,
-  Statuszeile, Meldungen. Spaeter Shader-Arbeit in `assets/shader/` (WGSL): Himmel-Gradient,
-  volumetrischer Nebel per Raymarching.
-- **M5 – Bonus:** Pathtracing-Fotomodus als Compute-Shader (Taste `F`: Szene einfrieren,
-  z. B. 256 Samples/Pixel, Ergebnis als Textur), glTF-Tiermodelle, Tag/Nacht. Bevy nutzt `wgpu`
-  und waehlt unter Windows automatisch DX12; echtes Echtzeit-Pathtracing ist nicht das Ziel.
-
-### Entwurf: Praxisgebaeude
-
-Die Praxis steht zwischen Zwingerreihe (z = 0) und Zaun (z = -11), etwa bei z = -7.5, Front nach
-+z zur Kamerastartposition. Alles Prozedural aus `Cuboid`-Teilen, konsistent zum bisherigen
-Szenenstil. **Alle Raeume sind begehbar**: Waende haben echte Tuer- und Durchgangsoeffnungen, die
-Kamera kann durch den Eingang, den Flur und die Tueren in jeden Raum laufen. Jeder Raum bekommt
-ein eigenes Licht (PointLight), damit Innenraeume nicht grau werden.
-
-**Grundriss (Vorschlag):**
-
-```
-        +z (vorne, zur Kamera)
-┌───────────────────────────────┐
-│  Rezeption   │   Wartebank    │   Vorderbereich (hell, Fassade mit Glas-Doppeltuer)
-├──────────────┴────────────────┤
-│            Flur               │   Verbindung nach hinten
-├───────────────┬───────────────┤
-│ Behandlungs-  │ Schlacht-     │   Rueckraum, zwei Raeume mit Tueren vom Flur
-│ zimmer (hell) │ hausraum      │
-└───────────────┴───────────────┘
-        -z (hinten)
-```
-
-- **Vorne normal:** Hell verputzte Fassade (L 238/238/234), Flachdach, Glas-Doppeltuer mittig,
-  beidseitig grosse Fenster, Schild mit rotem Kreuz ueber dem Eingang. Durch den Eingang und die
-  Fenster sieht man Rezeption und Wartebereich.
-- **Rezeption (links vorn):** weisse Theke mit Holzplatte, Monitor darauf.
-- **Wartebereich (rechts):** zwei blaue Sitzbaenke mit Lehne und Seitenteilen, zum Eingang
-  ausgerichtet.
-- **Behandlungszimmer (links hinten, normal):** Eine weisse Tuer vom Flur, sonst ganz normale
-  Klinik-Einrichtung: Untersuchungstisch (ca. 0.8 m hoch, Edelstahl-Grau), Rollhocker, weisser
-  Schrank, kleiner Waschtisch, Deckenlampe. Hier soll spaeter die normale Behandlung
-  (Tierarzt-Warteschlange, `aufrufen`, `rueckgaengig`) spielen.
-- **Schlachthausraum (rechts hinten):** Zugang durch die schwere Stahltuer im
-  Schlachthaus-Look (Stahlrahmen, rote Warnstreifen, Laufschiene, rote Signallampe). Im Raum:
-  - **Lagerboxen unter den Haeken:** An der Decke eine Schiene mit Haken; direkt unter jedem
-    Haken eine kleine Box (ca. 0.6 × 0.4 × 0.6), in der Tiere gelagert werden koennen.
-    **Anzahl = Groesse der Zwinger-Liste** (aktuell 8, `ANZAHL_ZWINGER`) – so kann jede Box
-    spaeter 1:1 einem Platz aus `Pflegestation` zugeordnet und synchronisiert werden.
-  - **Regale:** an der Wand zwei Regale mit je 3 Boeden, darauf kleine Boxen als Impfspritzen
-    und Inventar (Verbandszeug, Instrumente) – rein dekorativ fuer M4, spaeter optional an
-    Inventar-Daten koppelbar.
-  - Raum wirkt bewusst kaelter: gekachelte, blasse Wandfarbe, dunkler Boden, weniger Licht als
-    im Vorderbereich.
-- **Massangaben (Startpunkt):** Gebaeude 12 × 3 × 5 (B × H × T) auf Bodenplatte 12.4 × 5.4,
-  Wandstaerke 0.2, Eingangsoeffnung 2.0 breit / 2.4 hoch, Innenwaende mit Tueroeffnungen
-  1.0 breit / 2.1 hoch, Flur ca. 2.0 breit, Schlachttuer 2.1 × 2.2, Lagerbox ca. 0.6 × 0.4 × 0.6,
-  Regal ca. 1.8 hoch mit 3 Boeden.
 
 ## Bewusste Grenzen
 
@@ -231,9 +194,6 @@ ein eigenes Licht (PointLight), damit Innenraeume nicht grau werden.
   Verbindungs-Hinweis und reconnectet alle 2 s.
 - `aufnehmeTierInZwinger` haengt ans Ende der Liste, es gibt kein „erster freier Platz“: Leere
   Zwinger in der Mitte bleiben leer, neue Tiere landen hinten. Der Client zeigt den echten Zustand.
-- Kein echtes Echtzeit-Pathtracing – nur der Fotomodus (M5).
+- Kein echtes Echtzeit-Pathtracing – nur der Fotomodus (M5) als Compute-Shader.
 - Die Belegung ausgewaehlter Plaetze ueber `tauscheTierImZwinger` waere eine spaete, optionale
   Erweiterung eines neuen Befehls `ersetzen`.
-
- !!!!!!!!! M1 und m2 sind bereits umgestetzt!!!!!!!!\
- !!!!!!geschuetzte datein nicht anfassen oder der qwuellcoed veraendern oder nur bedigt  !!!!!!!!!!

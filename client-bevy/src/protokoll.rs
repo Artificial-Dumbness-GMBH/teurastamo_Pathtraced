@@ -1,6 +1,5 @@
 use serde::{Deserialize, Serialize};
 
-#[allow(dead_code)] // Die weiteren Befehle werden ab M3 durch die Bedienung genutzt.
 #[derive(Debug, Clone, Serialize)]
 #[serde(tag = "cmd")]
 pub enum Befehl {
@@ -43,7 +42,6 @@ pub struct ZwingerPlatz {
     pub tier: Option<Tier>,
 }
 
-#[allow(dead_code)] // Alle Tierdaten gehoeren bereits zum oeffentlichen Protokoll.
 #[derive(Debug, Clone, Deserialize)]
 pub struct Tier {
     pub id: String,

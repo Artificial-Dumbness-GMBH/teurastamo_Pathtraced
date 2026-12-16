@@ -1,0 +1,429 @@
+use bevy::{
+    prelude::*,
+    window::{CursorGrabMode, CursorOptions, PrimaryWindow},
+};
+
+use crate::{
+    fotomodus::FotomodusStatus,
+    net::{NetzClient, VerbindungsStatus},
+    shader::TagNachtZustand,
+    sync::{tier_farbe, AusgewaehlterZwinger},
+    szene::ANZAHL_ZWINGER,
+};
+
+#[derive(Component)]
+struct HudWurzel;
+
+#[derive(Component)]
+struct HudKopfzeile;
+
+#[derive(Component)]
+struct HudZwingerPfeil(usize);
+
+#[derive(Component)]
+struct HudZwingerFarbe(usize);
+
+#[derive(Component)]
+struct HudZwingerText(usize);
+
+#[derive(Component)]
+struct HudWarteschlangeText;
+
+#[derive(Component)]
+struct HudStatusText;
+
+#[derive(Component)]
+struct HudVerlaufText;
+
+#[derive(Component)]
+struct Fadenkreuz;
+
+pub struct HudPlugin;
+
+impl Plugin for HudPlugin {
+    fn build(&self, app: &mut App) {
+        app.add_systems(Startup, hud_aufbauen)
+            .add_systems(Update, hud_aktualisieren);
+    }
+}
+
+fn hud_aufbauen(mut commands: Commands) {
+    let panel_bg = Color::srgba_u8(25, 35, 60, 200);
+    let titel_font = TextFont {
+        font_size: FontSize::Px(19.0),
+        ..default()
+    };
+    let text_font = TextFont {
+        font_size: FontSize::Px(13.5),
+        ..default()
+    };
+    let klein_font = TextFont {
+        font_size: FontSize::Px(12.0),
+        ..default()
+    };
+
+    commands
+        .spawn((
+            HudWurzel,
+            Node {
+                width: percent(100),
+                height: percent(100),
+                ..default()
+            },
+            Visibility::Visible,
+        ))
+        .with_children(|root| {
+            // Linkes oberes Zwinger-Panel (analog Spiel3D.hudZeichnen)
+            root.spawn((
+                Node {
+                    position_type: PositionType::Absolute,
+                    left: px(15.0),
+                    top: px(15.0),
+                    width: px(360.0),
+                    padding: UiRect::all(px(14.0)),
+                    row_gap: px(5.0),
+                    flex_direction: FlexDirection::Column,
+                    border_radius: BorderRadius::all(px(14.0)),
+                    ..default()
+                },
+                BackgroundColor(panel_bg),
+            ))
+            .with_children(|panel| {
+                panel.spawn((
+                    HudKopfzeile,
+                    Text::new("TierheimPlus 3D – Server wird gesucht"),
+                    titel_font.clone(),
+                    TextColor(Color::WHITE),
+                ));
+
+                for platz in 0..ANZAHL_ZWINGER {
+                    panel
+                        .spawn(Node {
+                            flex_direction: FlexDirection::Row,
+                            align_items: AlignItems::Center,
+                            column_gap: px(7.0),
+                            height: px(20.0),
+                            ..default()
+                        })
+                        .with_children(|zeile| {
+                            zeile.spawn((
+                                HudZwingerPfeil(platz),
+                                Node {
+                                    width: px(14.0),
+                                    ..default()
+                                },
+                                Text::new(if platz == 0 { ">" } else { " " }),
+                                text_font.clone(),
+                                TextColor(Color::srgb_u8(255, 210, 70)),
+                            ));
+                            zeile.spawn((
+                                HudZwingerFarbe(platz),
+                                Node {
+                                    width: px(12.0),
+                                    height: px(12.0),
+                                    border_radius: BorderRadius::all(px(2.0)),
+                                    ..default()
+                                },
+                                BackgroundColor(Color::srgba_u8(90, 100, 120, 120)),
+                            ));
+                            zeile.spawn((
+                                HudZwingerText(platz),
+                                Text::new(format!("[{}] - leer -", platz + 1)),
+                                text_font.clone(),
+                                TextColor(Color::srgb_u8(160, 172, 192)),
+                            ));
+                        });
+                }
+
+                panel.spawn((
+                    HudWarteschlangeText,
+                    Node {
+                        margin: UiRect::top(px(6.0)),
+                        ..default()
+                    },
+                    Text::new("Tierarzt-Warteschlange: -"),
+                    klein_font.clone(),
+                    TextColor(Color::srgb_u8(185, 215, 245)),
+                ));
+            });
+
+            // Untere Statusleiste
+            root.spawn((
+                Node {
+                    position_type: PositionType::Absolute,
+                    left: px(15.0),
+                    right: px(15.0),
+                    bottom: px(15.0),
+                    padding: UiRect::axes(px(16.0), px(10.0)),
+                    row_gap: px(4.0),
+                    flex_direction: FlexDirection::Column,
+                    border_radius: BorderRadius::all(px(14.0)),
+                    ..default()
+                },
+                BackgroundColor(panel_bg),
+            ))
+            .with_children(|bar| {
+                bar.spawn((
+                    HudStatusText,
+                    Text::new("Status: Suche Server …"),
+                    TextFont {
+                        font_size: FontSize::Px(14.0),
+                        ..default()
+                    },
+                    TextColor(Color::WHITE),
+                ));
+                bar.spawn((
+                    HudVerlaufText,
+                    Text::new("Behandlungsverlauf: -"),
+                    klein_font.clone(),
+                    TextColor(Color::srgb_u8(220, 228, 242)),
+                ));
+                bar.spawn((
+                    Text::new(
+                        "WASD laufen | Q/E oder Maus drehen | V Laufhoehe | 1-8/Klick Platz | N neu | X entlassen | T Tierarzt | Space aufrufen | U rueckgaengig | L Tag/Nacht | F Fotomodus",
+                    ),
+                    klein_font,
+                    TextColor(Color::srgb_u8(175, 190, 218)),
+                ));
+            });
+
+            // Dezentes Fadenkreuz in der Bildschirmmitte bei Maus-Sperre
+            root.spawn((
+                Fadenkreuz,
+                Node {
+                    position_type: PositionType::Absolute,
+                    left: percent(50),
+                    top: percent(50),
+                    width: px(6.0),
+                    height: px(6.0),
+                    margin: UiRect {
+                        left: px(-3.0),
+                        top: px(-3.0),
+                        ..default()
+                    },
+                    border_radius: BorderRadius::all(px(3.0)),
+                    ..default()
+                },
+                BackgroundColor(Color::srgba_u8(255, 255, 255, 190)),
+                Visibility::Hidden,
+            ));
+        });
+}
+
+fn hud_aktualisieren(
+    netz: Res<NetzClient>,
+    ausgewaehlt: Res<AusgewaehlterZwinger>,
+    tag_nacht: Res<TagNachtZustand>,
+    fotomodus: Res<FotomodusStatus>,
+    cursor: Query<&CursorOptions, With<PrimaryWindow>>,
+    mut hud_vis: Query<&mut Visibility, (With<HudWurzel>, Without<Fadenkreuz>)>,
+    mut fadenkreuz_vis: Query<&mut Visibility, (With<Fadenkreuz>, Without<HudWurzel>)>,
+    mut kopf_q: Query<
+        &mut Text,
+        (
+            With<HudKopfzeile>,
+            Without<HudZwingerPfeil>,
+            Without<HudZwingerText>,
+            Without<HudWarteschlangeText>,
+            Without<HudStatusText>,
+            Without<HudVerlaufText>,
+        ),
+    >,
+    mut pfeil_q: Query<
+        (&HudZwingerPfeil, &mut Text),
+        (
+            Without<HudKopfzeile>,
+            Without<HudZwingerText>,
+            Without<HudWarteschlangeText>,
+            Without<HudStatusText>,
+            Without<HudVerlaufText>,
+        ),
+    >,
+    mut farbe_q: Query<(&HudZwingerFarbe, &mut BackgroundColor)>,
+    mut zeile_q: Query<
+        (&HudZwingerText, &mut Text, &mut TextColor),
+        (
+            Without<HudKopfzeile>,
+            Without<HudZwingerPfeil>,
+            Without<HudWarteschlangeText>,
+            Without<HudStatusText>,
+            Without<HudVerlaufText>,
+        ),
+    >,
+    mut warte_q: Query<
+        &mut Text,
+        (
+            With<HudWarteschlangeText>,
+            Without<HudKopfzeile>,
+            Without<HudZwingerPfeil>,
+            Without<HudZwingerText>,
+            Without<HudStatusText>,
+            Without<HudVerlaufText>,
+        ),
+    >,
+    mut status_q: Query<
+        (&mut Text, &mut TextColor),
+        (
+            With<HudStatusText>,
+            Without<HudKopfzeile>,
+            Without<HudZwingerPfeil>,
+            Without<HudZwingerText>,
+            Without<HudWarteschlangeText>,
+            Without<HudVerlaufText>,
+        ),
+    >,
+    mut verlauf_q: Query<
+        &mut Text,
+        (
+            With<HudVerlaufText>,
+            Without<HudKopfzeile>,
+            Without<HudZwingerPfeil>,
+            Without<HudZwingerText>,
+            Without<HudWarteschlangeText>,
+            Without<HudStatusText>,
+        ),
+    >,
+) {
+    for mut vis in &mut hud_vis {
+        *vis = if fotomodus.aktiv {
+            Visibility::Hidden
+        } else {
+            Visibility::Visible
+        };
+    }
+
+    let gesperrt = !fotomodus.aktiv
+        && cursor
+            .iter()
+            .any(|o| o.grab_mode == CursorGrabMode::Locked);
+    for mut vis in &mut fadenkreuz_vis {
+        *vis = if gesperrt {
+            Visibility::Visible
+        } else {
+            Visibility::Hidden
+        };
+    }
+
+    if fotomodus.aktiv {
+        return;
+    }
+
+    let verbindungs_text = match netz.status {
+        VerbindungsStatus::Verbindet => "verbindet …",
+        VerbindungsStatus::Verbunden => "verbunden",
+        VerbindungsStatus::Getrennt => "getrennt",
+    };
+    let tageszeit = tag_nacht.label();
+    for mut text in &mut kopf_q {
+        text.0 = format!("TierheimPlus 3D  [{verbindungs_text} | {tageszeit}]");
+    }
+
+    for (pfeil, mut text) in &mut pfeil_q {
+        text.0 = if pfeil.0 == ausgewaehlt.platz {
+            ">".to_owned()
+        } else {
+            " ".to_owned()
+        };
+    }
+
+    let zwinger_slice = netz
+        .letzter_zustand
+        .as_ref()
+        .map(|z| z.zwinger.as_slice())
+        .unwrap_or(&[]);
+
+    for (feld, mut bg) in &mut farbe_q {
+        let tier = zwinger_slice
+            .iter()
+            .find(|z| z.platz == feld.0)
+            .and_then(|z| z.tier.as_ref());
+        bg.0 = match tier {
+            Some(t) => tier_farbe(&t.name),
+            None => Color::srgba_u8(90, 100, 120, 100),
+        };
+    }
+
+    for (zeile, mut text, mut color) in &mut zeile_q {
+        let platz = zeile.0;
+        let tier = zwinger_slice
+            .iter()
+            .find(|z| z.platz == platz)
+            .and_then(|z| z.tier.as_ref());
+        let markiert = platz == ausgewaehlt.platz;
+        match tier {
+            Some(t) => {
+                let impf = if t.geimpft { "Geimpft" } else { "Ungeimpft" };
+                text.0 = format!(
+                    "[{}] {} ({}) · {}M · {} · G:{}",
+                    platz + 1,
+                    t.name,
+                    t.id,
+                    t.alter,
+                    impf,
+                    t.gesundheit
+                );
+                color.0 = if markiert {
+                    Color::srgb_u8(255, 210, 70)
+                } else {
+                    Color::WHITE
+                };
+            }
+            None => {
+                text.0 = format!("[{}] - leer -", platz + 1);
+                color.0 = if markiert {
+                    Color::srgb_u8(255, 210, 70)
+                } else {
+                    Color::srgb_u8(150, 160, 180)
+                };
+            }
+        }
+    }
+
+    if let Some(zustand) = &netz.letzter_zustand {
+        let warte = if zustand.warteschlange.is_empty() {
+            "-".to_owned()
+        } else {
+            zustand
+                .warteschlange
+                .iter()
+                .map(|t| format!("{} ({})", t.name, t.id))
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+        for mut text in &mut warte_q {
+            text.0 = format!("Tierarzt-Warteschlange: {warte}");
+        }
+
+        let verlauf = if zustand.verlauf.is_empty() {
+            "-".to_owned()
+        } else {
+            zustand
+                .verlauf
+                .iter()
+                .map(|t| t.name.as_str())
+                .collect::<Vec<_>>()
+                .join("  ")
+        };
+        for mut text in &mut verlauf_q {
+            text.0 = format!("Behandlungsverlauf: {verlauf}");
+        }
+    }
+
+    for (mut text, mut color) in &mut status_q {
+        let meldung = if netz.letzte_meldung.is_empty() {
+            match netz.status {
+                VerbindungsStatus::Verbindet => "Suche Java-Server auf 127.0.0.1:4711 …",
+                VerbindungsStatus::Verbunden => "Verbunden.",
+                VerbindungsStatus::Getrennt => "Server nicht erreichbar – Reconnect alle 2 s …",
+            }
+        } else {
+            &netz.letzte_meldung
+        };
+        text.0 = format!("Status: {meldung}");
+        color.0 = if netz.letzte_ok {
+            Color::WHITE
+        } else {
+            Color::srgb_u8(255, 130, 120)
+        };
+    }
+}

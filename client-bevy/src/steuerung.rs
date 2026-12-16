@@ -1,7 +1,12 @@
 use bevy::{
-    input::mouse::AccumulatedMouseMotion,
+    input::mouse::{AccumulatedMouseMotion, AccumulatedMouseScroll},
     prelude::*,
     window::{CursorGrabMode, CursorOptions, PrimaryWindow},
+};
+
+use crate::{
+    fotomodus::FotomodusStatus,
+    sync::zwinger_treffer,
 };
 
 #[derive(Component)]
@@ -21,7 +26,9 @@ impl Plugin for SteuerungPlugin {
 fn kamera_erzeugen(mut commands: Commands) {
     commands.spawn((
         Camera3d::default(),
-        Transform::from_xyz(0.0, 4.5, 15.0).looking_at(Vec3::new(0.0, 1.0, 0.0), Vec3::Y),
+        // Startposition so gewaehlt, dass man direkt ueber den Hof und durch den
+        // Praxiseingang (2.4 m hoch) in alle Raeume laufen kann.
+        Transform::from_xyz(0.0, 1.75, 14.0).looking_at(Vec3::new(0.0, 1.3, 0.0), Vec3::Y),
         SpielKamera,
     ));
 }
@@ -29,12 +36,46 @@ fn kamera_erzeugen(mut commands: Commands) {
 fn zeiger_sperren(
     maus: Res<ButtonInput<MouseButton>>,
     tasten: Res<ButtonInput<KeyCode>>,
+    fotomodus: Res<FotomodusStatus>,
     mut cursor: Query<&mut CursorOptions, With<PrimaryWindow>>,
+    fenster: Query<&Window, With<PrimaryWindow>>,
+    kamera: Query<(&Camera, &GlobalTransform), With<SpielKamera>>,
 ) {
+    if fotomodus.aktiv {
+        for mut options in &mut cursor {
+            options.grab_mode = CursorGrabMode::None;
+            options.visible = true;
+        }
+        return;
+    }
+
+    let klick_auf_zwinger = if maus.just_pressed(MouseButton::Left) {
+        if let (Ok(window), Ok((cam, cam_tf))) = (fenster.single(), kamera.single()) {
+            window
+                .cursor_position()
+                .and_then(|p| cam.viewport_to_world(cam_tf, p).ok())
+                .and_then(|ray| zwinger_treffer(ray.origin, *ray.direction))
+                .is_some()
+        } else {
+            false
+        }
+    } else {
+        false
+    };
+
     for mut options in &mut cursor {
-        if maus.just_pressed(MouseButton::Left) {
-            options.grab_mode = CursorGrabMode::Locked;
-            options.visible = false;
+        if maus.just_pressed(MouseButton::Right)
+            || (maus.just_pressed(MouseButton::Left)
+                && options.grab_mode != CursorGrabMode::Locked
+                && !klick_auf_zwinger)
+        {
+            if options.grab_mode == CursorGrabMode::Locked {
+                options.grab_mode = CursorGrabMode::None;
+                options.visible = true;
+            } else {
+                options.grab_mode = CursorGrabMode::Locked;
+                options.visible = false;
+            }
         }
         if tasten.just_pressed(KeyCode::Escape) {
             options.grab_mode = CursorGrabMode::None;
@@ -44,21 +85,38 @@ fn zeiger_sperren(
 }
 
 fn kamera_umsehen(
+    zeit: Res<Time>,
+    tasten: Res<ButtonInput<KeyCode>>,
     maus: Res<AccumulatedMouseMotion>,
+    fotomodus: Res<FotomodusStatus>,
     cursor: Query<&CursorOptions, With<PrimaryWindow>>,
     mut kamera: Query<&mut Transform, With<SpielKamera>>,
 ) {
+    if fotomodus.aktiv {
+        return;
+    }
+
     let gesperrt = cursor
         .iter()
         .any(|options| options.grab_mode == CursorGrabMode::Locked);
-    if !gesperrt || maus.delta == Vec2::ZERO {
+
+    let mut q_e_yaw = 0.0_f32;
+    if tasten.pressed(KeyCode::KeyQ) {
+        q_e_yaw += 1.6 * zeit.delta_secs();
+    }
+    if tasten.pressed(KeyCode::KeyE) {
+        q_e_yaw -= 1.6 * zeit.delta_secs();
+    }
+
+    let mouse_delta = if gesperrt { maus.delta } else { Vec2::ZERO };
+    if q_e_yaw == 0.0 && mouse_delta == Vec2::ZERO {
         return;
     }
 
     for mut transform in &mut kamera {
         let (mut yaw, mut pitch, _) = transform.rotation.to_euler(EulerRot::YXZ);
-        yaw -= maus.delta.x * 0.002;
-        pitch = (pitch - maus.delta.y * 0.002).clamp(-1.54, 1.54);
+        yaw += q_e_yaw - mouse_delta.x * 0.002;
+        pitch = (pitch - mouse_delta.y * 0.002).clamp(-1.54, 1.54);
         transform.rotation = Quat::from_euler(EulerRot::YXZ, yaw, pitch, 0.0);
     }
 }
@@ -66,8 +124,14 @@ fn kamera_umsehen(
 fn kamera_bewegen(
     zeit: Res<Time>,
     tasten: Res<ButtonInput<KeyCode>>,
+    mausrad: Res<AccumulatedMouseScroll>,
+    fotomodus: Res<FotomodusStatus>,
     mut kamera: Query<&mut Transform, With<SpielKamera>>,
 ) {
+    if fotomodus.aktiv {
+        return;
+    }
+
     for mut transform in &mut kamera {
         let mut vorwaerts = transform.rotation * Vec3::NEG_Z;
         let mut seitwaerts = transform.rotation * Vec3::X;
@@ -97,5 +161,24 @@ fn kamera_bewegen(
                 6.0
             };
         transform.translation += richtung.normalize_or_zero() * geschwindigkeit * zeit.delta_secs();
+
+        // Vertikale Hoehe per PageUp/PageDown, Mausrad oder Taste V (Laufhoehe <-> Uebersicht)
+        let mut dy = mausrad.delta.y * 0.45;
+        if tasten.pressed(KeyCode::PageUp) {
+            dy += 4.0 * zeit.delta_secs();
+        }
+        if tasten.pressed(KeyCode::PageDown) {
+            dy -= 4.0 * zeit.delta_secs();
+        }
+        if dy != 0.0 {
+            transform.translation.y = (transform.translation.y + dy).clamp(0.75, 14.0);
+        }
+        if tasten.just_pressed(KeyCode::KeyV) {
+            transform.translation.y = if transform.translation.y < 2.6 {
+                4.5
+            } else {
+                1.65
+            };
+        }
     }
 }

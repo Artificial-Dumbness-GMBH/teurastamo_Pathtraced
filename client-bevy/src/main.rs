@@ -1,11 +1,19 @@
+mod fotomodus;
+mod hud;
 mod net;
 mod protokoll;
+mod shader;
 mod steuerung;
+mod sync;
 mod szene;
 
 use bevy::prelude::*;
+use fotomodus::FotomodusPlugin;
+use hud::HudPlugin;
 use net::NetzPlugin;
+use shader::ShaderPlugin;
 use steuerung::SteuerungPlugin;
+use sync::SyncPlugin;
 use szene::SzenePlugin;
 
 fn main() {
@@ -19,6 +27,14 @@ fn main() {
             }),
             ..default()
         }))
-        .add_plugins((NetzPlugin, SzenePlugin, SteuerungPlugin))
+        .add_plugins((
+            NetzPlugin,
+            SzenePlugin,
+            SteuerungPlugin,
+            SyncPlugin,
+            HudPlugin,
+            ShaderPlugin,
+            FotomodusPlugin,
+        ))
         .run();
 }
