@@ -80,6 +80,17 @@ fn intersect_aabb(ro: vec3<f32>, inv_rd: vec3<f32>, bmin: vec3<f32>, bmax: vec3<
 
 fn trace_scene(ro: vec3<f32>, rd: vec3<f32>, max_dist: f32) -> HitInfo {
     var best = HitInfo(max_dist, vec3<f32>(0.0, 1.0, 0.0), -1);
+    if (rd.y < -1e-5 && ro.y > 0.001) {
+        let tg = -ro.y / rd.y;
+        if (tg > 0.001 && tg < best.t) {
+            let gp = ro + rd * tg;
+            if (abs(gp.x) <= 52.0 && abs(gp.z) <= 52.0) {
+                best.t = tg;
+                best.normal = vec3<f32>(0.0, 1.0, 0.0);
+                best.box_idx = -2;
+            }
+        }
+    }
     let safe_rd = vec3<f32>(
         select(rd.x, 1e-6, abs(rd.x) < 1e-6),
         select(rd.y, 1e-6, abs(rd.y) < 1e-6),
@@ -144,31 +155,157 @@ fn eval_sky(rd: vec3<f32>, sun_disc_on: bool) -> vec3<f32> {
     return sky;
 }
 
-fn eval_clinic_point_lights(hit_p: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
+fn fresnel_schlick(cos_theta: f32, f0: vec3<f32>) -> vec3<f32> {
+    return f0 + (vec3<f32>(1.0) - f0) * pow(clamp(1.0 - cos_theta, 0.0, 1.0), 5.0);
+}
+
+fn distribution_ggx(ndoth: f32, roughness: f32) -> f32 {
+    let a = max(roughness * roughness, 0.002);
+    let a2 = a * a;
+    let denom = ndoth * ndoth * (a2 - 1.0) + 1.0;
+    return a2 / max(PI * denom * denom, 1e-6);
+}
+
+fn geometry_schlick_ggx(ndotv: f32, roughness: f32) -> f32 {
+    let r = roughness + 1.0;
+    let k = (r * r) / 8.0;
+    return ndotv / max(ndotv * (1.0 - k) + k, 1e-5);
+}
+
+fn geometry_smith(ndotv: f32, ndotl: f32, roughness: f32) -> f32 {
+    return geometry_schlick_ggx(ndotv, roughness) * geometry_schlick_ggx(ndotl, roughness);
+}
+
+fn eval_pbr_direct(
+    n: vec3<f32>,
+    v: vec3<f32>,
+    l: vec3<f32>,
+    albedo: vec3<f32>,
+    roughness: f32,
+    metallic: f32,
+) -> vec3<f32> {
+    let ndotl = max(dot(n, l), 0.0);
+    if (ndotl <= 0.0) {
+        return vec3<f32>(0.0);
+    }
+    let ndotv = max(dot(n, v), 1e-4);
+    let h = normalize(v + l);
+    let ndoth = max(dot(n, h), 0.0);
+    let vdoth = max(dot(v, h), 0.0);
+
+    let f0 = mix(vec3<f32>(0.04), albedo, metallic);
+    let f = fresnel_schlick(vdoth, f0);
+    let d = distribution_ggx(ndoth, roughness);
+    let g = geometry_smith(ndotv, ndotl, roughness);
+    let spec = min((d * g * f) / max(4.0 * ndotv * ndotl, 1e-4) * PI, vec3<f32>(18.0));
+    let kd = (vec3<f32>(1.0) - f) * (1.0 - metallic);
+    return (kd * albedo + spec) * ndotl;
+}
+
+fn sample_ggx_half_vector(n: vec3<f32>, roughness: f32, rng: ptr<function, u32>) -> vec3<f32> {
+    let u1 = rand01(rng);
+    let u2 = rand01(rng);
+    let a = max(roughness * roughness, 0.002);
+    let a2 = a * a;
+    let phi = 2.0 * PI * u1;
+    let cos_theta = sqrt(max(0.0, (1.0 - u2) / max(1.0 + (a2 - 1.0) * u2, 1e-5)));
+    let sin_theta = sqrt(max(0.0, 1.0 - cos_theta * cos_theta));
+    let h_local = vec3<f32>(cos(phi) * sin_theta, sin(phi) * sin_theta, cos_theta);
+
+    let up = select(vec3<f32>(0.0, 1.0, 0.0), vec3<f32>(1.0, 0.0, 0.0), abs(n.y) > 0.99);
+    let tangent = normalize(cross(up, n));
+    let bitangent = cross(n, tangent);
+    return normalize(tangent * h_local.x + bitangent * h_local.y + n * h_local.z);
+}
+
+fn micro_albedo_detail(p: vec3<f32>, n: vec3<f32>, albedo: vec3<f32>) -> vec3<f32> {
+    let uv = select(select(p.xy, p.zy, abs(n.x) > 0.5), p.xz, abs(n.y) > 0.5);
+    let g = sin(uv.x * 11.0) * cos(uv.y * 11.0) * 0.045 + sin(uv.x * 37.0 + uv.y * 29.0) * 0.025;
+    return clamp(albedo * (1.0 + g), vec3<f32>(0.0), vec3<f32>(1.0));
+}
+
+fn perturb_pbr_normal_and_roughness(
+    p: vec3<f32>,
+    n_geo: vec3<f32>,
+    v: vec3<f32>,
+    roughness: f32,
+    metallic: f32,
+) -> vec4<f32> {
+    var t1 = vec3<f32>(1.0, 0.0, 0.0);
+    var t2 = vec3<f32>(0.0, 1.0, 0.0);
+    var uv = p.xy;
+    if (abs(n_geo.x) > 0.5) {
+        t1 = vec3<f32>(0.0, 0.0, 1.0);
+        t2 = vec3<f32>(0.0, 1.0, 0.0);
+        uv = p.zy;
+    } else if (abs(n_geo.y) > 0.5) {
+        t1 = vec3<f32>(1.0, 0.0, 0.0);
+        t2 = vec3<f32>(0.0, 0.0, 1.0);
+        uv = p.xz;
+    }
+
+    var du = 0.0;
+    var dv = 0.0;
+    var r_var = 0.0;
+
+    if (metallic > 0.45) {
+        du = sin(uv.x * 14.0 + uv.y * 52.0) * 0.015;
+        dv = cos(uv.y * 96.0) * 0.032 + sin(uv.y * 28.0) * 0.015;
+        r_var = sin(uv.y * 42.0) * 0.035;
+    } else if (roughness < 0.38) {
+        let fx = fract(uv.x * 2.5);
+        let fy = fract(uv.y * 2.5);
+        let seam_x = select(0.0, 1.0, fx < 0.04 || fx > 0.96);
+        let seam_y = select(0.0, 1.0, fy < 0.04 || fy > 0.96);
+        du = cos(uv.x * 18.0) * sin(uv.y * 16.0) * 0.022 + (fx - 0.5) * seam_x * 0.09;
+        dv = sin(uv.x * 16.0) * cos(uv.y * 18.0) * 0.022 + (fy - 0.5) * seam_y * 0.09;
+        r_var = max(seam_x, seam_y) * 0.22 + sin(uv.x * 9.0 + uv.y * 11.0) * 0.02;
+    } else {
+        du = cos(uv.x * 21.0) * sin(uv.y * 19.0) * 0.055 + cos(uv.x * 53.0 + uv.y * 47.0) * 0.032;
+        dv = sin(uv.x * 19.0) * cos(uv.y * 23.0) * 0.055 + sin(uv.x * 47.0 - uv.y * 59.0) * 0.032;
+        r_var = sin(uv.x * 13.0 - uv.y * 17.0) * 0.055;
+    }
+
+    var n = normalize(n_geo + t1 * du + t2 * dv);
+    if (dot(n, v) <= 0.02) {
+        let blend = clamp((0.025 - dot(n, v)) / max(dot(n_geo, v) - dot(n, v), 1e-4), 0.0, 1.0);
+        n = normalize(mix(n, n_geo, blend));
+    }
+    return vec4<f32>(n, clamp(roughness + r_var, 0.04, 1.0));
+}
+
+fn eval_clinic_point_lights(
+    hit_p: vec3<f32>,
+    n_geo: vec3<f32>,
+    n: vec3<f32>,
+    v: vec3<f32>,
+    albedo: vec3<f32>,
+    roughness: f32,
+    metallic: f32,
+) -> vec3<f32> {
     // Vier Innenraumlichter der lebensgrossen Praxis (Rezeption, Flur, Behandlung, Schlachthaus)
     let positions = array<vec3<f32>, 4>(
-        vec3<f32>(0.0, 3.35, -7.8),
-        vec3<f32>(0.0, 3.35, -10.0),
-        vec3<f32>(-3.9, 3.35, -12.5),
-        vec3<f32>(3.9, 3.35, -12.5),
+        vec3<f32>(0.0, 3.7, -8.0),
+        vec3<f32>(0.0, 3.7, -10.7),
+        vec3<f32>(-5.0, 3.7, -14.8),
+        vec3<f32>(5.0, 3.7, -14.8),
     );
     let colors = array<vec3<f32>, 4>(
-        vec3<f32>(1.0, 0.92, 0.78) * 1.7,
-        vec3<f32>(1.0, 0.94, 0.84) * 1.25,
-        vec3<f32>(0.96, 0.98, 1.0) * 2.1,
-        vec3<f32>(0.76, 0.88, 1.0) * 1.0,
+        vec3<f32>(1.0, 0.90, 0.74) * 1.9,
+        vec3<f32>(1.0, 0.92, 0.80) * 1.35,
+        vec3<f32>(0.96, 0.98, 1.0) * 2.3,
+        vec3<f32>(0.76, 0.88, 1.0) * 1.15,
     );
     var acc = vec3<f32>(0.0);
     for (var i = 0; i < 4; i = i + 1) {
         let to_l = positions[i] - hit_p;
         let dist2 = dot(to_l, to_l);
-        if (dist2 < 100.0) {
+        if (dist2 < 140.0) {
             let dist = sqrt(dist2);
             let ldir = to_l / max(dist, 1e-4);
-            let ndotl = max(dot(n, ldir), 0.0);
-            if (ndotl > 0.0 && !occluded(hit_p + n * 0.004, ldir, dist - 0.05)) {
+            if (dot(n_geo, ldir) > 0.0 && dot(n, ldir) > 0.0 && !occluded(hit_p + n_geo * 0.004, ldir, dist - 0.05)) {
                 let atten = 1.0 / (1.0 + 0.35 * dist2);
-                acc += colors[i] * ndotl * atten;
+                acc += colors[i] * atten * eval_pbr_direct(n, v, ldir, albedo, roughness, metallic);
             }
         }
     }
@@ -223,49 +360,84 @@ fn pathtrace(@builtin(global_invocation_id) gid: vec3<u32>) {
 
         for (var bounce = 0; bounce < 4; bounce = bounce + 1) {
             let hit = trace_scene(ro, rd, INF);
-            if (hit.box_idx < 0) {
+            if (hit.box_idx == -1) {
                 radiance += throughput * eval_sky(rd, bounce == 0);
                 break;
             }
 
-            let mat = load_box(u32(hit.box_idx));
             let hit_p = ro + rd * hit.t;
-            let n = hit.normal;
-            let albedo = mat.albedo.rgb;
-            let emissive = mat.albedo.w;
-            let roughness = clamp(mat.min_p.w, 0.04, 1.0);
-            let metallic = clamp(mat.max_p.w, 0.0, 1.0);
+            let n_geo = hit.normal;
+            let v = -rd;
+            var albedo = vec3<f32>(0.0);
+            var emissive = 0.0;
+            var roughness = 0.9;
+            var metallic = 0.0;
+            if (hit.box_idx == -2) {
+                let tx = i32(floor(hit_p.x / 6.0));
+                let tz = i32(floor(hit_p.z / 6.0));
+                let even = ((tx + tz) & 1) == 0;
+                let base_g = select(vec3<f32>(0.42, 0.28, 0.13), vec3<f32>(0.48, 0.33, 0.16), even);
+                albedo = micro_albedo_detail(hit_p, n_geo, base_g);
+            } else {
+                let mat = load_box(u32(hit.box_idx));
+                albedo = micro_albedo_detail(hit_p, n_geo, mat.albedo.rgb);
+                emissive = mat.albedo.w;
+                roughness = clamp(mat.min_p.w, 0.04, 1.0);
+                metallic = clamp(mat.max_p.w, 0.0, 1.0);
+            }
+
+            let nr = perturb_pbr_normal_and_roughness(hit_p, n_geo, v, roughness, metallic);
+            let n = nr.xyz;
+            roughness = nr.w;
 
             if (emissive > 0.0) {
                 radiance += throughput * albedo * emissive;
             }
 
-            // Direkte Sonnenbeleuchtung (Next-Event Estimation mit weichem Schatten-Jitter)
+            // Direkte Sonnenbeleuchtung (Cook-Torrance GGX Next-Event Estimation)
             let jitter_sun = normalize(sun_dir + random_in_unit_sphere(&rng) * 0.015);
-            let ndotl = max(dot(n, jitter_sun), 0.0);
-            if (ndotl > 0.0 && sun_dir.y > -0.05) {
-                if (!occluded(hit_p + n * 0.004, jitter_sun, 250.0)) {
+            if (dot(n_geo, jitter_sun) > 0.0 && dot(n, jitter_sun) > 0.0 && sun_dir.y > -0.05) {
+                if (!occluded(hit_p + n_geo * 0.004, jitter_sun, 250.0)) {
                     let sun_col = mix(vec3<f32>(1.0, 0.55, 0.28), vec3<f32>(1.0, 0.96, 0.88), clamp(sun_dir.y * 2.5, 0.0, 1.0));
-                    radiance += throughput * albedo * sun_col * (ndotl * 2.4 * tag);
+                    radiance += throughput * sun_col * (2.4 * tag)
+                        * eval_pbr_direct(n, v, jitter_sun, albedo, roughness, metallic);
                 }
             }
 
-            // Klinik-Innenraumlichter
-            radiance += throughput * albedo * eval_clinic_point_lights(hit_p, n);
+            // Klinik-Innenraumlichter (Cook-Torrance GGX PBR)
+            radiance += throughput
+                * eval_clinic_point_lights(hit_p, n_geo, n, v, albedo, roughness, metallic);
 
-            // Indirekter Bounce (Diffus + Glossy Reflexion)
-            let diff_dir = cosine_hemisphere(n, &rng);
-            let refl_dir = normalize(reflect(rd, n) + random_in_unit_sphere(&rng) * roughness * 0.45);
-            let spec_prob = mix(0.08, 0.92, metallic) + (1.0 - roughness) * 0.15;
+            // Indirekter Bounce mit Schlick-Fresnel-Lobe-Auswahl & GGX Importance Sampling
+            let f0 = mix(vec3<f32>(0.04), albedo, metallic);
+            let ndotv = max(dot(n, v), 1e-4);
+            let f_view = fresnel_schlick(ndotv, f0);
+            let spec_luma = max(f_view.r, max(f_view.g, f_view.b));
+            let diff_luma = max(albedo.r, max(albedo.g, albedo.b)) * (1.0 - metallic);
+            let spec_prob = clamp(spec_luma / max(spec_luma + diff_luma, 1e-4), 0.04, 0.98);
 
-            if (rand01(&rng) < clamp(spec_prob, 0.05, 0.95) && dot(refl_dir, n) > 0.0) {
-                rd = refl_dir;
-                throughput *= mix(vec3<f32>(0.92), albedo, metallic);
+            if (rand01(&rng) < spec_prob) {
+                let h = sample_ggx_half_vector(n, roughness, &rng);
+                let l = reflect(-v, h);
+                let ndotl = dot(n, l);
+                if (dot(l, n_geo) <= 0.001 || ndotl <= 0.001) {
+                    break;
+                }
+                let ndoth = max(dot(n, h), 1e-4);
+                let vdoth = max(dot(v, h), 1e-4);
+                let f = fresnel_schlick(vdoth, f0);
+                let g = geometry_smith(ndotv, ndotl, roughness);
+                throughput *= min((f * g * vdoth) / max(ndotv * ndoth * spec_prob, 1e-4), vec3<f32>(4.0));
+                rd = l;
             } else {
-                rd = diff_dir;
-                throughput *= albedo;
+                var l = cosine_hemisphere(n, &rng);
+                if (dot(l, n_geo) <= 0.001) {
+                    l = cosine_hemisphere(n_geo, &rng);
+                }
+                throughput *= (vec3<f32>(1.0) - f_view) * (1.0 - metallic) * albedo / max(1.0 - spec_prob, 1e-4);
+                rd = l;
             }
-            ro = hit_p + n * 0.004;
+            ro = hit_p + n_geo * 0.004;
 
             // Russian Roulette ab Bounce 2
             if (bounce >= 2) {

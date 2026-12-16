@@ -1,3 +1,5 @@
+mod animationen;
+mod figuren;
 mod fotomodus;
 mod grafik_settings;
 mod hud;
@@ -11,6 +13,7 @@ mod sync;
 mod szene;
 mod texturen;
 
+use animationen::AnimationenPlugin;
 use bevy::{
     prelude::*,
     render::{
@@ -18,6 +21,7 @@ use bevy::{
         RenderPlugin,
     },
 };
+use figuren::FigurenPlugin;
 use fotomodus::FotomodusPlugin;
 use grafik_settings::GrafikSettingsPlugin;
 use hud::HudPlugin;
@@ -59,6 +63,8 @@ fn main() {
             NetzPlugin,
             TexturenPlugin,
             SzenePlugin,
+            FigurenPlugin,
+            AnimationenPlugin,
             SteuerungPlugin,
             SyncPlugin,
             RtUpscalerPlugin,

@@ -20,22 +20,26 @@ Es kommen nur neue Dateien dazu.
   vollstaendiger Stationszustand nach jedem Befehl und Startskripte fuer Windows/Linux.
 - **M2:** Bevy-0.20.1-Client mit automatischer Verbindung und Wiederverbindung, 16×16-Boden-Grid,
   acht Zwingerhaeusern, Baeumen, Zaun sowie WASD-/Maus-Kamera.
-- **M3:** Live-Synchronisation (`sync.rs`) aller belegten Zwinger inkl. prozeduraler 3D-Tiere
-  mit `name.hashCode() % 360` HSB-Farbgebung, Ray-AABB-Klickauswahl auf Zwingerhaeuser,
-  Auswahlrahmen und Tastatur-Befehle (`N`, `X`, `T`, `Space`, `U`, `1-8`).
-- **M4:** Lebensgrosses, begehbares **Praxisgebaeude** (`16 × 3,6 × 8 m` auf `16,8 × 8,8 m`-Fundament:
-  Rezeption, Wartebank, Flur, Behandlungszimmer mit hydraulischem Edelstahl-Tisch/Schrank/Waschtisch,
-  Schlachthausraum mit Stahltuer, Decken-Laufschiene, 8 Haken + 1:1 synchronisierten `0,60 × 0,45 × 0,60 m`
-  Lagerboxen und 3-Boeden-Regalen), prozedurale **256×256-PBR-Texturen** (`texturen.rs`: Albedo,
-  Sobel-Normal-Map, Metallic-Roughness für Gras, Hofpflaster, Putz, Ziegel, Holz, Kacheln, Beton,
-  Edelstahl, Baumrinde, Laub und Tierfell), PBR-Post-Processing (`ACES` Tonemapping, `Bloom::NATURAL`,
-  `4x MSAA`, `4-Cascade Shadows`, `DistanceFog`) sowie interaktives **Grafik-Menue (`F1`)**,
-  **HUD** (`hud.rs`) und **WGSL-Himmelshader** (`assets/shader/himmel.wgsl`).
+- **M3:** Live-Synchronisation (`sync.rs`) aller belegten Zwinger inkl. anatomischer prozeduraler
+  3D-Tiere (5 Arten: Hund, Katze, Schwein, Schaf, Kaninchen) mit `name.hashCode() % 360` HSB-Farbgebung,
+  Ray-AABB-Klickauswahl auf Zwingerhaeuser, Auswahlrahmen und Tastatur-Befehle (`N`, `X`, `T`, `Space`, `U`, `1-8`).
+- **M4:** Lebensgrosses, begehbares **Tierheim- & Klinikgebaeude mit integriertem hinterem Schlachthaus**
+  (`20 × 4,2 × 12 m` auf `21,4 × 13,4 m`-Fundament: Rezeption, Wartebereich, Flur, hochdetailliertes
+  **Behandlungszimmer** mit hydraulischem OP-Tisch, Mayo-Tablett, OP-Leuchte, Infusionsstaender,
+  EKG-Monitor samt Puls-LED, Roentgen-Leuchtkasten, Medikamentenwagen, Laborzeile & Tierwaage sowie
+  hinterem **Schlachthausraum** mit Schiebetuer, Warnleuchte, drehendem Abluftventilator, 8 schwingenden
+  Haken + 1:1 synchronisierten Lagerboxen, Zerlegetisch, Messerblock, Schlauchrolle und 3-Boeden-Regalen),
+  lebendiger Aussenanlage (8 Zwinger mit Auslaufgehegen, Tierheim-Transporter, Futterlagerschuppen,
+  Hofbrunnen, Picknickbank, 14 Wind-animierte Baeume), menschliche **NPCs & Tiere** (`figuren.rs`,
+  `animationen.rs`), GPU-Instancing ueber geteiltes Einheits-Mesh, prozedurale **256×256-PBR-Texturen**
+  (`texturen.rs`), PBR-Post-Processing (`ACES`, `Bloom::NATURAL`, `4x MSAA`, `4-Cascade Shadows`,
+  `DistanceFog`), interaktives **Grafik-Menue (`F1`)**, **HUD** (`hud.rs`) und **WGSL-Himmelshader**.
 - **M5:** Echtzeit-**Raytracing** und **Pathtracing** (`rt_renderer.rs` + `assets/shader/rt_realtime.wgsl`,
-  Taste `R`) auf nativem DX12 mit dynamischer Unterstuetzung fuer **AMD FSR 3.1.6**, **AMD FSR 4.1.1**
-  und **Intel XeSS 2.0** (`native_upscaler.rs`, Taste `G`/`H`, automatischer WGSL-TSR-Fallback über
-  `assets/shader/upscaler.wgsl`), GPU-Compute-**Pathtracing-Fotomodus** bis 256 Samples/Pixel
-  (Taste `F`, PPM-Export mit `P`) sowie **Tag-/Nacht-Zyklus** (Taste `L`).
+  Taste `R`, inkl. analytischer Bodenebene im Shader fuer hoehere Performance) auf nativem DX12 mit
+  dynamischer Unterstuetzung fuer **AMD FSR 3.1.6**, **AMD FSR 4.1.1** und **Intel XeSS 2.0**
+  (`native_upscaler.rs`, Taste `G`/`H`, automatischer WGSL-TSR-Fallback über `assets/shader/upscaler.wgsl`),
+  GPU-Compute-**Pathtracing-Fotomodus** bis 256 Samples/Pixel (Taste `F`, PPM-Export mit `P`) sowie
+  **Tag-/Nacht-Zyklus** (Taste `L`).
 
 ## Projektstruktur
 
@@ -63,11 +67,13 @@ teurastamo_Pathtraced/
         ├── main.rs                             Bevy-App (DX12) & Plugin-Registrierung
         ├── protokoll.rs                        serde-Structs fuer Befehle und Antworten
         ├── net.rs                              TcpStream, JSON-Zeilen, Reconnect alle 2 s
-        ├── szene.rs                            Boden-Grid, Zwinger, Praxisgebaeude, Baeume, Zaun
-        ├── steuerung.rs                        WASD, Q/E, Hoehe, Pointer-Lock, ACES/Bloom/Fog
+        ├── szene.rs                            Hofanlage, Zwinger, Klinik + Schlachthaus, Details
+        ├── figuren.rs                          5 Tierarten (PBR-Anatomie), NPCs & Hof-Tiere
+        ├── animationen.rs                      Patrouille, Atmen, Warnleuchte, Haken, Wind, EKG
+        ├── steuerung.rs                        WASD, Q/E, Kopf-Wippen, Pointer-Lock, ACES/Bloom/Fog
         ├── texturen.rs                         256x256 PBR-Texturen (Albedo, Normal, Roughness)
         ├── grafik_settings.rs                  F1 Grafik-Menue, F2 Presets, Bloom & Nebel
-        ├── sync.rs                             Anatomische PBR-Tiere, Raycast-Auswahl, Befehle
+        ├── sync.rs                             Tier-Synchronisation (5 Arten), Raycast, Befehle
         ├── native_upscaler.rs                  DX12-FFI fuer FSR 3.1.6, FSR 4.1.1 & XeSS 2.0
         ├── rt_renderer.rs                      Echtzeit-RT/PT-Pipeline & Upscaler-Steuerung
         ├── hud.rs                              Zwingerliste, Grafik-Panel (FPS/Upscaler), Status
@@ -110,7 +116,7 @@ Client alle zwei Sekunden erneut zu verbinden.
 | `W` `A` `S` `D` | Ueber den Hof und durch das Praxisgebaeude laufen |
 | `Shift` | Schneller bewegen |
 | `PageUp` / `PageDown` / Mausrad | Kamerahoehe anpassen |
-| `V` | Zwischen Laufhoehe (1,65 m) und Uebersicht (4,5 m) wechseln |
+| `V` | Zwischen Augenhoehe (1,65 m) und Uebersicht (7,5 m) wechseln |
 | `Esc` | Mauszeiger wieder freigeben |
 | `1`–`8` | Zwingerplatz 1–8 direkt auswaehlen |
 | `N` | Neues Tier aufnehmen |
@@ -211,6 +217,8 @@ Testlauf.java` muss immer leer sein.
   Verbindungs-Hinweis und reconnectet alle 2 s.
 - `aufnehmeTierInZwinger` haengt ans Ende der Liste, es gibt kein „erster freier Platz“: Leere
   Zwinger in der Mitte bleiben leer, neue Tiere landen hinten. Der Client zeigt den echten Zustand.
-- Kein echtes Echtzeit-Pathtracing – nur der Fotomodus (M5) als Compute-Shader.
+- Im Echtzeit-RT/PT-Modus werden die vereinfachten Szene-AABBs (inkl. analytischer Bodenebene)
+  geraytraced; sehr feine Sub-Detail-Meshes werden dort ueber die umgebenden Raum-/Inventar-Boxen
+  abgebildet.
 - Die Belegung ausgewaehlter Plaetze ueber `tauscheTierImZwinger` waere eine spaete, optionale
   Erweiterung eines neuen Befehls `ersetzen`.

@@ -4,11 +4,12 @@ use bevy::{
 };
 
 use crate::{
+    figuren::{spawne_tier_anatomie, TierArt, TierTeileMeshes},
     fotomodus::FotomodusStatus,
     net::NetzClient,
     protokoll::Befehl,
     steuerung::SpielKamera,
-    szene::{zwinger_x, ANZAHL_ZWINGER},
+    szene::{zwinger_x, ANZAHL_ZWINGER, ZWINGER_Z},
     texturen::PbrMaterialBibliothek,
 };
 
@@ -28,11 +29,6 @@ pub struct TierEntity {
 
 #[derive(Component)]
 struct TierKoerperRoot;
-
-#[derive(Component)]
-struct TierSchwanz {
-    phase: f32,
-}
 
 #[derive(Component)]
 pub struct ZwingerAuswahlRahmen;
@@ -131,8 +127,8 @@ pub fn zwinger_treffer(origin: Vec3, dir: Vec3) -> Option<usize> {
     let mut bester: Option<(usize, f32)> = None;
     for platz in 0..ANZAHL_ZWINGER {
         let cx = zwinger_x(platz);
-        let min = Vec3::new(cx - 1.50, 0.0, -1.50);
-        let max = Vec3::new(cx + 1.50, 3.2, 2.3);
+        let min = Vec3::new(cx - 1.65, 0.0, ZWINGER_Z - 1.75);
+        let max = Vec3::new(cx + 1.65, 3.6, ZWINGER_Z + 3.25);
         if let Some(t) = ray_aabb_treffer(origin, dir, min, max) {
             if bester.is_none_or(|(_, best_t)| t < best_t) {
                 bester = Some((platz, t));
@@ -147,9 +143,9 @@ fn auswahl_rahmen_erzeugen(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materialien: ResMut<Assets<StandardMaterial>>,
 ) {
-    let rahmen_mesh = meshes.add(Cuboid::new(3.25, 2.65, 3.25));
+    let rahmen_mesh = meshes.add(Cuboid::new(3.5, 3.0, 5.1));
     let rahmen_mat = materialien.add(StandardMaterial {
-        base_color: Color::srgba_u8(245, 148, 56, 52),
+        base_color: Color::srgba_u8(245, 148, 56, 48),
         alpha_mode: AlphaMode::Blend,
         unlit: true,
         ..default()
@@ -159,7 +155,7 @@ fn auswahl_rahmen_erzeugen(
         ZwingerAuswahlRahmen,
         Mesh3d(rahmen_mesh),
         MeshMaterial3d(rahmen_mat),
-        Transform::from_xyz(zwinger_x(0), 1.35, 0.0),
+        Transform::from_xyz(zwinger_x(0), 1.5, ZWINGER_Z + 0.75),
     ));
 }
 
@@ -190,28 +186,8 @@ fn tiere_synchronisieren(
         return;
     };
 
-    let koerper_mesh = meshes.add(Capsule3d::new(0.24, 0.48));
-    let bein_mesh = meshes.add(Cylinder::new(0.065, 0.28));
-    let kopf_mesh = meshes.add(Sphere::new(0.22).mesh().ico(2).unwrap());
-    let schnauze_mesh = meshes.add(Cuboid::new(0.16, 0.13, 0.18));
-    let nase_mesh = meshes.add(Sphere::new(0.04).mesh().ico(1).unwrap());
-    let ohr_mesh = meshes.add(Cuboid::new(0.09, 0.17, 0.06));
-    let auge_mesh = meshes.add(Sphere::new(0.032).mesh().ico(1).unwrap());
-    let halsband_mesh = meshes.add(Cylinder::new(0.16, 0.08));
-    let schwanz_mesh = meshes.add(Capsule3d::new(0.045, 0.26));
-    let schatten_mesh = meshes.add(Cylinder::new(0.55, 0.01));
-
-    let auge_mat = materialien.add(StandardMaterial {
-        base_color: Color::srgb_u8(20, 18, 18),
-        perceptual_roughness: 0.12,
-        reflectance: 0.85,
-        ..default()
-    });
-    let halsband_mat = materialien.add(StandardMaterial {
-        base_color: Color::srgb_u8(232, 118, 42),
-        perceptual_roughness: 0.48,
-        ..default()
-    });
+    let teile = TierTeileMeshes::neu(&mut meshes, &mut materialien);
+    let schatten_mesh = meshes.add(Cylinder::new(0.56, 0.01));
     let schatten_mat = materialien.add(StandardMaterial {
         base_color: Color::srgba_u8(20, 14, 10, 72),
         alpha_mode: AlphaMode::Blend,
@@ -224,7 +200,9 @@ fn tiere_synchronisieren(
             continue;
         };
         let x = zwinger_x(eintrag.platz);
+        let tz = ZWINGER_Z + 2.35;
         let farbe = tier_farbe(&tier.name);
+        let art = TierArt::aus_name_hash(java_hash_code(&tier.name));
         let tier_mat = materialien.add(StandardMaterial {
             base_color: farbe,
             normal_map_texture: Some(bib.fell_normal.clone()),
@@ -237,7 +215,7 @@ fn tiere_synchronisieren(
         commands.spawn((
             Mesh3d(schatten_mesh.clone()),
             MeshMaterial3d(schatten_mat.clone()),
-            Transform::from_xyz(x, 0.055, 1.72),
+            Transform::from_xyz(x, 0.075, tz),
             TierEntity {
                 platz: eintrag.platz,
             },
@@ -245,85 +223,22 @@ fn tiere_synchronisieren(
 
         commands
             .spawn((
-                Name::new(format!("Tier {} ({})", tier.name, tier.id)),
+                Name::new(format!("{} {} ({})", art.label(), tier.name, tier.id)),
                 TierEntity {
                     platz: eintrag.platz,
                 },
                 TierKoerperRoot,
-                Transform::from_xyz(x, 0.04, 1.72),
+                Transform::from_xyz(x, 0.06, tz),
                 Visibility::default(),
             ))
             .with_children(|parent| {
-                // Rumpf (liegende Kapsel)
-                parent.spawn((
-                    Mesh3d(koerper_mesh.clone()),
-                    MeshMaterial3d(tier_mat.clone()),
-                    Transform::from_xyz(0.0, 0.45, 0.0)
-                        .with_rotation(Quat::from_rotation_x(std::f32::consts::FRAC_PI_2)),
-                ));
-                // 4 Beine
-                for (lx, lz) in [(-0.14, 0.25), (0.14, 0.25), (-0.14, -0.25), (0.14, -0.25)] {
-                    parent.spawn((
-                        Mesh3d(bein_mesh.clone()),
-                        MeshMaterial3d(tier_mat.clone()),
-                        Transform::from_xyz(lx, 0.16, lz),
-                    ));
-                }
-                // Halsband
-                parent.spawn((
-                    Mesh3d(halsband_mesh.clone()),
-                    MeshMaterial3d(halsband_mat.clone()),
-                    Transform::from_xyz(0.0, 0.65, 0.28)
-                        .with_rotation(Quat::from_rotation_x(0.45)),
-                ));
-                // Kopf
-                parent.spawn((
-                    Mesh3d(kopf_mesh.clone()),
-                    MeshMaterial3d(tier_mat.clone()),
-                    Transform::from_xyz(0.0, 0.80, 0.36),
-                ));
-                // Schnauze & Nase
-                parent.spawn((
-                    Mesh3d(schnauze_mesh.clone()),
-                    MeshMaterial3d(tier_mat.clone()),
-                    Transform::from_xyz(0.0, 0.74, 0.56),
-                ));
-                parent.spawn((
-                    Mesh3d(nase_mesh.clone()),
-                    MeshMaterial3d(auge_mat.clone()),
-                    Transform::from_xyz(0.0, 0.78, 0.65),
-                ));
-                // Ohren
-                parent.spawn((
-                    Mesh3d(ohr_mesh.clone()),
-                    MeshMaterial3d(tier_mat.clone()),
-                    Transform::from_xyz(-0.13, 1.02, 0.34).with_rotation(Quat::from_rotation_z(0.18)),
-                ));
-                parent.spawn((
-                    Mesh3d(ohr_mesh.clone()),
-                    MeshMaterial3d(tier_mat.clone()),
-                    Transform::from_xyz(0.13, 1.02, 0.34).with_rotation(Quat::from_rotation_z(-0.18)),
-                ));
-                // Glaenzende Augen
-                parent.spawn((
-                    Mesh3d(auge_mesh.clone()),
-                    MeshMaterial3d(auge_mat.clone()),
-                    Transform::from_xyz(-0.09, 0.86, 0.54),
-                ));
-                parent.spawn((
-                    Mesh3d(auge_mesh.clone()),
-                    MeshMaterial3d(auge_mat.clone()),
-                    Transform::from_xyz(0.09, 0.86, 0.54),
-                ));
-                // Wedelnder Schwanz
-                parent.spawn((
-                    TierSchwanz {
-                        phase: eintrag.platz as f32 * 1.1,
-                    },
-                    Mesh3d(schwanz_mesh.clone()),
-                    MeshMaterial3d(tier_mat.clone()),
-                    Transform::from_xyz(0.0, 0.56, -0.48).with_rotation(Quat::from_rotation_x(0.65)),
-                ));
+                spawne_tier_anatomie(
+                    parent,
+                    art,
+                    &tier_mat,
+                    &teile,
+                    Some(eintrag.platz as f32 * 1.1),
+                );
             });
     }
 
@@ -352,16 +267,11 @@ fn tiere_synchronisieren(
 
 fn tiere_animieren(
     zeit: Res<Time>,
-    mut tiere: Query<(&TierEntity, &mut Transform), (With<TierKoerperRoot>, Without<TierSchwanz>)>,
-    mut schwaenze: Query<(&TierSchwanz, &mut Transform), Without<TierKoerperRoot>>,
+    mut tiere: Query<(&TierEntity, &mut Transform), With<TierKoerperRoot>>,
 ) {
     let t = zeit.elapsed_secs();
     for (tier, mut tf) in &mut tiere {
-        tf.translation.y = 0.04 + (t * 2.6 + tier.platz as f32 * 1.3).sin() * 0.025;
-    }
-    for (s, mut tf) in &mut schwaenze {
-        let wedel = (t * 7.0 + s.phase).sin() * 0.35;
-        tf.rotation = Quat::from_euler(EulerRot::YXZ, wedel, 0.65, 0.0);
+        tf.translation.y = 0.06 + (t * 2.6 + tier.platz as f32 * 1.3).sin() * 0.025;
     }
 }
 
@@ -488,11 +398,11 @@ mod tests {
     #[test]
     fn test_ray_aabb_zwinger_treffer() {
         let x2 = zwinger_x(2);
-        let origin = Vec3::new(x2, 1.0, 10.0);
+        let origin = Vec3::new(x2, 1.0, 12.0);
         let dir = Vec3::new(0.0, 0.0, -1.0);
         assert_eq!(zwinger_treffer(origin, dir), Some(2));
 
-        let miss = zwinger_treffer(Vec3::new(100.0, 1.0, 10.0), dir);
+        let miss = zwinger_treffer(Vec3::new(100.0, 1.0, 12.0), dir);
         assert_eq!(miss, None);
     }
 }

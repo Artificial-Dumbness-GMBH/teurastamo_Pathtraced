@@ -28,6 +28,12 @@ impl Plugin for SteuerungPlugin {
 fn kamera_erzeugen(mut commands: Commands) {
     commands.spawn((
         Camera3d::default(),
+        Projection::Perspective(PerspectiveProjection {
+            fov: 68.0_f32.to_radians(),
+            near: 0.08,
+            far: 300.0,
+            ..default()
+        }),
         Tonemapping::AcesFitted,
         Bloom::NATURAL,
         Msaa::Sample4,
@@ -36,13 +42,13 @@ fn kamera_erzeugen(mut commands: Commands) {
             directional_light_color: Color::srgba(1.0, 0.84, 0.56, 0.45),
             directional_light_exponent: 24.0,
             falloff: FogFalloff::from_visibility_colors(
-                85.0,
+                95.0,
                 Color::srgb(0.62, 0.48, 0.36),
                 Color::srgb(0.94, 0.74, 0.52),
             ),
         },
-        // Lebensgrosse Augenhöhe (1.75 m) auf dem Hof vor dem Klinik-Vorplatz
-        Transform::from_xyz(0.0, 1.75, 14.5).looking_at(Vec3::new(0.0, 1.5, -2.0), Vec3::Y),
+        // Realistische menschliche Augenhoehe (1.65 m) auf der Hofzufahrt
+        Transform::from_xyz(0.0, 1.65, 16.5).looking_at(Vec3::new(0.0, 1.8, -4.0), Vec3::Y),
         SpielKamera,
     ));
 }
@@ -116,10 +122,10 @@ fn kamera_umsehen(
 
     let mut q_e_yaw = 0.0_f32;
     if tasten.pressed(KeyCode::KeyQ) {
-        q_e_yaw += 1.6 * zeit.delta_secs();
+        q_e_yaw += 1.65 * zeit.delta_secs();
     }
     if tasten.pressed(KeyCode::KeyE) {
-        q_e_yaw -= 1.6 * zeit.delta_secs();
+        q_e_yaw -= 1.65 * zeit.delta_secs();
     }
 
     let mouse_delta = if gesperrt { maus.delta } else { Vec2::ZERO };
@@ -141,12 +147,16 @@ fn kamera_bewegen(
     mausrad: Res<AccumulatedMouseScroll>,
     fotomodus: Res<FotomodusStatus>,
     mut kamera: Query<&mut Transform, With<SpielKamera>>,
+    mut basis_y: Local<Option<f32>>,
+    mut schritt_phase: Local<f32>,
 ) {
     if fotomodus.aktiv {
         return;
     }
 
     for mut transform in &mut kamera {
+        let base_h = basis_y.get_or_insert(1.65);
+
         let mut vorwaerts = transform.rotation * Vec3::NEG_Z;
         let mut seitwaerts = transform.rotation * Vec3::X;
         vorwaerts.y = 0.0;
@@ -168,31 +178,32 @@ fn kamera_bewegen(
             richtung -= seitwaerts;
         }
 
-        let geschwindigkeit =
-            if tasten.pressed(KeyCode::ShiftLeft) || tasten.pressed(KeyCode::ShiftRight) {
-                12.0
-            } else {
-                6.0
-            };
-        transform.translation += richtung.normalize_or_zero() * geschwindigkeit * zeit.delta_secs();
+        let rennen = tasten.pressed(KeyCode::ShiftLeft) || tasten.pressed(KeyCode::ShiftRight);
+        let geschwindigkeit = if rennen { 8.5 } else { 4.5 };
+        let move_dir = richtung.normalize_or_zero();
+        transform.translation += move_dir * geschwindigkeit * zeit.delta_secs();
 
         // Vertikale Hoehe per PageUp/PageDown, Mausrad oder Taste V (Laufhoehe <-> Uebersicht)
-        let mut dy = mausrad.delta.y * 0.45;
+        let mut dy = mausrad.delta.y * 0.55;
         if tasten.pressed(KeyCode::PageUp) {
-            dy += 4.0 * zeit.delta_secs();
+            dy += 4.5 * zeit.delta_secs();
         }
         if tasten.pressed(KeyCode::PageDown) {
-            dy -= 4.0 * zeit.delta_secs();
+            dy -= 4.5 * zeit.delta_secs();
         }
         if dy != 0.0 {
-            transform.translation.y = (transform.translation.y + dy).clamp(0.75, 14.0);
+            *base_h = (*base_h + dy).clamp(0.75, 18.0);
         }
         if tasten.just_pressed(KeyCode::KeyV) {
-            transform.translation.y = if transform.translation.y < 2.6 {
-                4.5
-            } else {
-                1.65
-            };
+            *base_h = if *base_h < 3.0 { 7.5 } else { 1.65 };
+        }
+
+        // Subtiles Kopf-Wippen beim Gehen auf Laufhoehe
+        if move_dir != Vec3::ZERO && *base_h <= 2.3 {
+            *schritt_phase += zeit.delta_secs() * if rennen { 13.5 } else { 9.5 };
+            transform.translation.y = *base_h + schritt_phase.sin() * 0.032;
+        } else {
+            transform.translation.y = *base_h;
         }
     }
 }
