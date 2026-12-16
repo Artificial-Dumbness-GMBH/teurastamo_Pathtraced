@@ -46,15 +46,6 @@ impl QualitaetsStufe {
         }
     }
 
-    pub fn faktor(self) -> f32 {
-        match self {
-            Self::Quality => 1.0 / 1.5,     // 66.7%
-            Self::Balanced => 1.0 / 1.7,    // 58.8%
-            Self::Performance => 0.5,       // 50.0%
-            Self::NativeAA => 1.0,          // 100%
-        }
-    }
-
     pub fn name(self) -> &'static str {
         match self {
             Self::Quality => "Quality",
@@ -441,7 +432,6 @@ mod imp {
         _mod: HMODULE,
         create_ctx: FnFfxCreateContext,
         destroy_ctx: FnFfxDestroyContext,
-        query: FnFfxQuery,
         dispatch: FnFfxDispatch,
         ctx: *mut c_void,
         versions: Vec<(u64, String)>,
@@ -530,7 +520,6 @@ mod imp {
                             _mod: ffx_mod,
                             create_ctx,
                             destroy_ctx,
-                            query,
                             dispatch,
                             ctx: null_mut(),
                             versions,
