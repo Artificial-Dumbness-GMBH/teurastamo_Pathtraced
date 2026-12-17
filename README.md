@@ -76,10 +76,11 @@ teurastamo_Pathtraced/
         ├── lokale_station.rs                   Eingebaute Abitur-List/Queue/Stack-Logik
         ├── net.rs                              TcpStream + automatischer lokaler Station-Fallback
         ├── audio.rs                            3D-Audio fuer Patrick Kapustochka & *BONK*-SFX
-        ├── szene.rs                            Hofanlage, Zwinger, Klinik + Schlachthaus, Details
+        ├── szene.rs                            Hofanlage, Zwinger, Klinik + Schlachthaus, Kollision
         ├── figuren.rs                          5 Tierarten (PBR-Anatomie), NPCs & Hof-Tiere
         ├── animationen.rs                      Patrouille, Atmen, Warnleuchte, Haken, Wind, EKG
-        ├── steuerung.rs                        WASD, Q/E, Kopf-Wippen, Pointer-Lock, ACES/Bloom/Fog
+        ├── interaktion.rs                      [I] Streicheln, Schlachthaustuer, Rezeption, OP-Tisch
+        ├── steuerung.rs                        WASD, Sprint/Ausdauer, Ducken, Springen, Taschenlampe
         ├── texturen.rs                         256x256 PBR-Texturen (Albedo, Normal, Roughness)
         ├── grafik_settings.rs                  F1 Grafik-Menue, F2 Presets, Bloom & Nebel
         ├── sync.rs                             Tier-Synchronisation (5 Arten), Raycast, Befehle
@@ -123,11 +124,15 @@ Client alle zwei Sekunden erneut zu verbinden.
 | Linksklick (frei) / Rechtsklick | Mauszeiger fuer Maus-Look sperren / freigeben |
 | Maus / `Q` `E` | Umsehen / Kamera drehen |
 | `W` `A` `S` `D` | Ueber den Hof und durch das Praxisgebaeude laufen |
-| `Shift` | Schneller bewegen |
-| `PageUp` / `PageDown` / Mausrad | Kamerahoehe anpassen |
+| `Shift` | Sprinten (verbraucht Ausdauer, erhoeht FOV) |
+| `C` / `Strg` | Ducken (1,02 m Augenhoehe) |
+| `J` | Springen (mit Schwerkraft im Laufmodus) |
+| `Tab` | Taschenlampe an der Kamera ein-/ausschalten |
+| `I` | Kontext-Interaktion (Tiere streicheln, Patrick Kohl geben, Schlachthaustuer, Rezeption, OP-Tisch, Brunnen) |
+| `PageUp` / `PageDown` / Mausrad | Kamerahoehe im Freiflug (`V`) anpassen |
 | `K` / Linksklick (gesperrt) | Naechstes Tier / Patrick Kapustochka im Blickfeld schlagen (*BONK!*) |
-| `M` | 3D-Audio (Patrick-Kapustochka-Sound & `*BONK!*`-SFX) stummschalten |
-| `V` | Zwischen Augenhoehe (1,65 m) und Uebersicht (7,5 m) wechseln |
+| `M` | 3D-Audio (Patrick-Kapustochka-Sound, Schritte & SFX) stummschalten |
+| `V` | Zwischen realistischem Laufmodus (mit Kollision) und Freiflug-Uebersicht (`7,5 m`) wechseln |
 | `Esc` | Mauszeiger wieder freigeben |
 | `1`–`8` | Zwingerplatz 1–8 direkt auswaehlen |
 | `N` | Neues Tier aufnehmen |

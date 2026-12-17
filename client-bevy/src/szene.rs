@@ -8,6 +8,7 @@ use crate::{
         BaumKroneWind, BrunnenWasser, DrehVentilator, EkgPulsLed, SchlachthausWarnleuchte,
         SchlachthausWarnlicht, SchwingHaken, UhrenZeiger,
     },
+    figuren::{RtFigurProxy, RtProxyBox},
     protokoll::StationZustand,
     sync::{tier_farbe, LagerboxMarker},
     texturen::PbrMaterialBibliothek,
@@ -19,6 +20,82 @@ pub const ZWINGER_Z: f32 = 3.5;
 
 #[derive(Component)]
 pub struct SonneLicht;
+
+#[derive(Component)]
+pub struct SchlachthausTuer {
+    pub offen: bool,
+    pub x_offen: f32,
+    pub x_zu: f32,
+}
+
+#[derive(Clone, Debug)]
+pub struct KollisionsAabb {
+    pub min_x: f32,
+    pub max_x: f32,
+    pub min_z: f32,
+    pub max_z: f32,
+}
+
+#[derive(Resource, Default)]
+pub struct KollisionsWelt {
+    pub statisch: Vec<KollisionsAabb>,
+    pub schlachthaus_tuer_zu: bool,
+}
+
+impl KollisionsWelt {
+    pub fn loese_xz(&self, mut pos: Vec3, radius: f32) -> Vec3 {
+        let loese_eine = |p: &mut Vec3, b: &KollisionsAabb| {
+            let cx = p.x.clamp(b.min_x, b.max_x);
+            let cz = p.z.clamp(b.min_z, b.max_z);
+            let dx = p.x - cx;
+            let dz = p.z - cz;
+            let dist2 = dx * dx + dz * dz;
+            if dist2 >= radius * radius {
+                return;
+            }
+            if dist2 > 1e-6 {
+                let dist = dist2.sqrt();
+                let push = radius - dist;
+                p.x += (dx / dist) * push;
+                p.z += (dz / dist) * push;
+            } else {
+                // Mittelpunkt liegt innerhalb der AABB -> kuerzester Ausweg
+                let l = (p.x - b.min_x).abs();
+                let r = (b.max_x - p.x).abs();
+                let f = (p.z - b.min_z).abs();
+                let k = (b.max_z - p.z).abs();
+                let m = l.min(r).min(f).min(k);
+                if m == l {
+                    p.x = b.min_x - radius;
+                } else if m == r {
+                    p.x = b.max_x + radius;
+                } else if m == f {
+                    p.z = b.min_z - radius;
+                } else {
+                    p.z = b.max_z + radius;
+                }
+            }
+        };
+
+        for _ in 0..2 {
+            for b in &self.statisch {
+                loese_eine(&mut pos, b);
+            }
+            if self.schlachthaus_tuer_zu {
+                let tuer_aabb = KollisionsAabb {
+                    min_x: 3.30,
+                    max_x: 6.70,
+                    min_z: -18.55,
+                    max_z: -18.05,
+                };
+                loese_eine(&mut pos, &tuer_aabb);
+            }
+        }
+        pos.x = pos.x.clamp(-128.0, 128.0);
+        pos.z = pos.z.clamp(-128.0, 128.0);
+        pos
+    }
+}
 
 #[derive(Clone, Debug)]
 pub struct SzeneBox {
@@ -34,7 +111,11 @@ pub struct SzenePlugin;
 
 impl Plugin for SzenePlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(Startup, szene_aufbauen);
+        app.insert_resource(KollisionsWelt {
+            statisch: sammel_kollisions_boxen(),
+            schlachthaus_tuer_zu: false,
+        })
+        .add_systems(Startup, szene_aufbauen);
     }
 }
 
@@ -341,7 +422,6 @@ fn baue_statische_geometrie(bauer: &mut SzeneBauer) {
     }
     bauer.box_hinzufuegen(Vec3::new(5.00, 3.42, -18.42), Vec3::new(3.72, 0.18, 0.30), eisen_dunkel, None);
     bauer.box_hinzufuegen(Vec3::new(7.2, 3.66, -18.28), Vec3::new(8.2, 0.14, 0.16), stahl, None);
-    bauer.box_hinzufuegen(Vec3::new(9.05, 1.75, -18.25), Vec3::new(3.30, 3.15, 0.12), stahl, Some("Schlachthaustuer"));
 
     // Breiter Flur: Spinde, Hygienestation, Reinigungswagen, Decken-LED
     bauer.box_hinzufuegen(Vec3::new(-3.2, 0.68, -18.34), Vec3::new(5.4, 1.00, 0.03), stahl, None);
@@ -714,6 +794,34 @@ pub fn sammel_szene_boxen(zustand: Option<&StationZustand>) -> Vec<SzeneBox> {
     boxen
 }
 
+pub fn sammel_kollisions_boxen() -> Vec<KollisionsAabb> {
+    let mut bauer = SzeneBauer {
+        nur_fuer_pathtracer: true,
+        eintraege: Vec::with_capacity(520),
+    };
+    baue_statische_geometrie(&mut bauer);
+    bauer
+        .eintraege
+        .into_iter()
+        .filter_map(|e| {
+            let half = e.size * 0.5;
+            let min = e.center - half;
+            let max = e.center + half;
+            // Boeden/Stufen (<= 0.35 m) und Tuerstuerze/Decken (>= 2.0 m) ueberspringen
+            if min.y < 1.95 && max.y > 0.35 {
+                Some(KollisionsAabb {
+                    min_x: min.x,
+                    max_x: max.x,
+                    min_z: min.z,
+                    max_z: max.z,
+                })
+            } else {
+                None
+            }
+        })
+        .collect()
+}
+
 fn szene_aufbauen(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
@@ -825,6 +933,29 @@ fn szene_aufbauen(
             ));
         }
     }
+
+    // Interaktive Schlachthaus-Stahlschiebetuer (auch in RT/PT sichtbar!)
+    commands.spawn((
+        Name::new("Schlachthaustuer"),
+        SchlachthausTuer {
+            offen: true,
+            x_offen: 9.05,
+            x_zu: 5.00,
+        },
+        RtFigurProxy {
+            teile: vec![RtProxyBox {
+                offset: Vec3::ZERO,
+                half_extents: Vec3::new(1.65, 1.575, 0.06),
+                farbe: Color::srgb_u8(204, 210, 218).to_linear(),
+                roughness: 0.24,
+                metallic: 0.90,
+                emissive: 0.0,
+            }],
+        },
+        Mesh3d(einheits_quader.clone()),
+        MeshMaterial3d(bib.stahl.clone()),
+        Transform::from_xyz(9.05, 1.75, -18.25).with_scale(Vec3::new(3.30, 3.15, 0.12)),
+    ));
 
     // Animierte Schlachthaus-Haken + Lagerboxen (1:1 zu den 8 Zwingern)
     let marker_mesh = meshes.add(Cuboid::new(0.50, 0.34, 0.76));
@@ -1097,5 +1228,38 @@ mod tests {
             "unerwartete Box-Anzahl: {}",
             boxen.len()
         );
+    }
+
+    #[test]
+    fn test_kollision_tueren_frei_und_waende_blockiert() {
+        let welt = KollisionsWelt {
+            statisch: sammel_kollisions_boxen(),
+            schlachthaus_tuer_zu: false,
+        };
+        // Alle wichtigen Tuerdurchgaenge & das Eingangstor muessen frei begehbar sein
+        for p in [
+            Vec3::new(0.0, 1.65, 27.0),   // Eingangstor
+            Vec3::new(0.0, 1.65, -8.12),  // Haupteingang Klinik
+            Vec3::new(0.0, 1.65, -14.50), // Foyer -> Zentralflur
+            Vec3::new(-7.5, 1.65, -18.50),// Flur -> Behandlungszimmer
+            Vec3::new(5.0, 1.65, -18.50), // Flur -> Schlachthaus (offene Tuer)
+        ] {
+            let geloest = welt.loese_xz(p, 0.36);
+            assert!(
+                (geloest.x - p.x).abs() < 1e-4 && (geloest.z - p.z).abs() < 1e-4,
+                "Durchgang bei {:?} blockiert -> {:?}",
+                p,
+                geloest
+            );
+        }
+
+        // Solide Aussenwand & geschlossene Schlachthaustuer muessen abweisen
+        let wand = Vec3::new(-15.88, 1.65, -18.0);
+        assert!((welt.loese_xz(wand, 0.36) - wand).length() > 0.25);
+
+        let mut welt_zu = welt;
+        welt_zu.schlachthaus_tuer_zu = true;
+        let tuer_mitte = Vec3::new(5.0, 1.65, -18.30);
+        assert!((welt_zu.loese_xz(tuer_mitte, 0.36) - tuer_mitte).length() > 0.25);
     }
 }

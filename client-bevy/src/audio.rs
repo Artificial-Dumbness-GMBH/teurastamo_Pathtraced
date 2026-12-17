@@ -10,7 +10,8 @@ use bevy::prelude::*;
 
 use crate::{
     animationen::{PatrickKapustochka, SchlagFeedback},
-    steuerung::SpielKamera,
+    interaktion::InteraktionsStatus,
+    steuerung::{SpielKamera, SpielerZustand},
 };
 
 const AUDIO_SR: u32 = 22_050;
@@ -27,6 +28,8 @@ struct AudioSteuerung {
     patrick_gain_l: AtomicU32,
     patrick_gain_r: AtomicU32,
     bonk_trigger: AtomicU32,
+    schritt_trigger: AtomicU32,
+    chime_trigger: AtomicU32,
     stumm: AtomicBool,
     _beenden: Option<Arc<AtomicBool>>,
 }
@@ -52,12 +55,16 @@ impl Plugin for AudioPlugin {
     fn build(&self, app: &mut App) {
         let (patrick_samples, custom_wav) = lade_patrick_samples();
         let bonk_samples = erzeuge_bonk_sfx();
+        let schritt_samples = erzeuge_schritt_sfx();
+        let chime_samples = erzeuge_chime_sfx();
 
         let beenden = Arc::new(AtomicBool::new(false));
         let steuerung = Arc::new(AudioSteuerung {
             patrick_gain_l: AtomicU32::new(0.0_f32.to_bits()),
             patrick_gain_r: AtomicU32::new(0.0_f32.to_bits()),
             bonk_trigger: AtomicU32::new(0),
+            schritt_trigger: AtomicU32::new(0),
+            chime_trigger: AtomicU32::new(0),
             stumm: AtomicBool::new(false),
             _beenden: Some(beenden.clone()),
         });
@@ -66,12 +73,14 @@ impl Plugin for AudioPlugin {
         starte_winmm_audio_thread(
             patrick_samples,
             bonk_samples,
+            schritt_samples,
+            chime_samples,
             steuerung.clone(),
             beenden,
         );
 
         #[cfg(not(target_os = "windows"))]
-        let _ = (patrick_samples, bonk_samples, beenden);
+        let _ = (patrick_samples, bonk_samples, schritt_samples, chime_samples, beenden);
 
         app.insert_resource(AudioStatus {
             stumm: false,
@@ -88,11 +97,15 @@ struct AudioResource(Arc<AudioSteuerung>);
 fn audio_aktualisieren(
     tasten: Res<ButtonInput<KeyCode>>,
     feedback: Res<SchlagFeedback>,
+    interaktion: Res<InteraktionsStatus>,
+    spieler: Res<SpielerZustand>,
     kamera: Query<&Transform, With<SpielKamera>>,
     patrick: Query<&Transform, With<PatrickKapustochka>>,
     mut status: ResMut<AudioStatus>,
     audio: Res<AudioResource>,
     mut letzter_bonk: Local<u32>,
+    mut letzter_schritt: Local<u32>,
+    mut letzter_chime: Local<u32>,
 ) {
     if tasten.just_pressed(KeyCode::KeyM) {
         status.stumm = !status.stumm;
@@ -102,6 +115,14 @@ fn audio_aktualisieren(
     if feedback.bonk_zaehler != *letzter_bonk {
         *letzter_bonk = feedback.bonk_zaehler;
         audio.0.bonk_trigger.fetch_add(1, Ordering::Relaxed);
+    }
+    if spieler.schritt_zaehler != *letzter_schritt {
+        *letzter_schritt = spieler.schritt_zaehler;
+        audio.0.schritt_trigger.fetch_add(1, Ordering::Relaxed);
+    }
+    if interaktion.chime_zaehler != *letzter_chime {
+        *letzter_chime = interaktion.chime_zaehler;
+        audio.0.chime_trigger.fetch_add(1, Ordering::Relaxed);
     }
 
     if let (Ok(cam_tf), Ok(pat_tf)) = (kamera.single(), patrick.single()) {
@@ -261,10 +282,44 @@ fn erzeuge_bonk_sfx() -> Arc<Vec<f32>> {
     Arc::new(out)
 }
 
+fn erzeuge_schritt_sfx() -> Arc<Vec<f32>> {
+    // 0.08 s dezenter Schritt-Sound (gedaempfter Bodenkontakt)
+    let len = (AUDIO_SR as f32 * 0.08) as usize;
+    let mut out = Vec::with_capacity(len);
+    for i in 0..len {
+        let t = i as f32 / AUDIO_SR as f32;
+        let env = (-t * 48.0).exp();
+        let thump = (2.0 * std::f32::consts::PI * 95.0 * t).sin() * 0.55;
+        let grit = ((i as f32 * 27.3).sin() + (i as f32 * 41.1).cos()) * 0.22;
+        out.push(((thump + grit) * env * 0.32).clamp(-0.6, 0.6));
+    }
+    Arc::new(out)
+}
+
+fn erzeuge_chime_sfx() -> Arc<Vec<f32>> {
+    // 0.18 s freundlicher Zweiklang fuer Interaktionen & Streicheln
+    let len = (AUDIO_SR as f32 * 0.18) as usize;
+    let mut out = Vec::with_capacity(len);
+    for i in 0..len {
+        let t = i as f32 / AUDIO_SR as f32;
+        let env = (-t * 16.0).exp();
+        let f1 = (2.0 * std::f32::consts::PI * 587.33 * t).sin();
+        let f2 = if t > 0.055 {
+            (2.0 * std::f32::consts::PI * 880.0 * (t - 0.055)).sin() * 0.85
+        } else {
+            0.0
+        };
+        out.push(((f1 + f2) * 0.28 * env).clamp(-0.6, 0.6));
+    }
+    Arc::new(out)
+}
+
 #[cfg(target_os = "windows")]
 fn starte_winmm_audio_thread(
     patrick: Arc<Vec<f32>>,
     bonk: Arc<Vec<f32>>,
+    schritt: Arc<Vec<f32>>,
+    chime: Arc<Vec<f32>>,
     steuerung: Arc<AudioSteuerung>,
     beenden: Arc<AtomicBool>,
 ) {
@@ -349,22 +404,54 @@ fn starte_winmm_audio_thread(
 
         let mut pat_idx: usize = 0;
         let mut bonk_pos: Option<usize> = None;
+        let mut schritt_pos: Option<usize> = None;
+        let mut chime_pos: Option<usize> = None;
         let mut bekannter_bonk: u32 = steuerung.bonk_trigger.load(Ordering::Relaxed);
+        let mut bekannter_schritt: u32 = steuerung.schritt_trigger.load(Ordering::Relaxed);
+        let mut bekannter_chime: u32 = steuerung.chime_trigger.load(Ordering::Relaxed);
 
         let fuelle_buffer = |dst: &mut [i16],
                              pat_idx: &mut usize,
                              bonk_pos: &mut Option<usize>,
-                             bekannter_bonk: &mut u32| {
+                             schritt_pos: &mut Option<usize>,
+                             chime_pos: &mut Option<usize>,
+                             bekannter_bonk: &mut u32,
+                             bekannter_schritt: &mut u32,
+                             bekannter_chime: &mut u32| {
             let stumm = steuerung.stumm.load(Ordering::Relaxed);
             let cur_bonk = steuerung.bonk_trigger.load(Ordering::Relaxed);
             if cur_bonk != *bekannter_bonk {
                 *bekannter_bonk = cur_bonk;
                 *bonk_pos = Some(0);
             }
+            let cur_schritt = steuerung.schritt_trigger.load(Ordering::Relaxed);
+            if cur_schritt != *bekannter_schritt {
+                *bekannter_schritt = cur_schritt;
+                *schritt_pos = Some(0);
+            }
+            let cur_chime = steuerung.chime_trigger.load(Ordering::Relaxed);
+            if cur_chime != *bekannter_chime {
+                *bekannter_chime = cur_chime;
+                *chime_pos = Some(0);
+            }
             let (gl, gr) = if stumm {
                 (0.0, 0.0)
             } else {
                 steuerung.lese_patrick_gain()
+            };
+
+            let step_sample = |pos: &mut Option<usize>, buf: &[f32], gain: f32| -> f32 {
+                if let Some(p) = *pos {
+                    let v = if stumm { 0.0 } else { buf[p] * gain };
+                    if p + 1 >= buf.len() {
+                        *pos = None;
+                    } else {
+                        *pos = Some(p + 1);
+                    }
+                    v
+                } else {
+                    0.0
+                }
             };
 
             for f in 0..FRAMES {
@@ -375,19 +462,12 @@ fn starte_winmm_audio_thread(
                     *pat_idx = (*pat_idx + 1) % patrick.len();
                     s
                 };
-                let b = if let Some(bp) = *bonk_pos {
-                    let v = if stumm { 0.0 } else { bonk[bp] * 0.78 };
-                    if bp + 1 >= bonk.len() {
-                        *bonk_pos = None;
-                    } else {
-                        *bonk_pos = Some(bp + 1);
-                    }
-                    v
-                } else {
-                    0.0
-                };
-                let l = ((p * gl + b) * 32000.0).clamp(-32767.0, 32767.0) as i16;
-                let r = ((p * gr + b) * 32000.0).clamp(-32767.0, 32767.0) as i16;
+                let b = step_sample(bonk_pos, &bonk, 0.78);
+                let stp = step_sample(schritt_pos, &schritt, 0.55);
+                let chm = step_sample(chime_pos, &chime, 0.65);
+                let sfx = b + stp + chm;
+                let l = ((p * gl + sfx) * 32000.0).clamp(-32767.0, 32767.0) as i16;
+                let r = ((p * gr + sfx) * 32000.0).clamp(-32767.0, 32767.0) as i16;
                 dst[f * 2] = l;
                 dst[f * 2 + 1] = r;
             }
@@ -395,7 +475,16 @@ fn starte_winmm_audio_thread(
 
         let hdr_size = std::mem::size_of::<WaveHdr>() as u32;
         for i in 0..BUF_COUNT {
-            fuelle_buffer(&mut buffers[i], &mut pat_idx, &mut bonk_pos, &mut bekannter_bonk);
+            fuelle_buffer(
+                &mut buffers[i],
+                &mut pat_idx,
+                &mut bonk_pos,
+                &mut schritt_pos,
+                &mut chime_pos,
+                &mut bekannter_bonk,
+                &mut bekannter_schritt,
+                &mut bekannter_chime,
+            );
             unsafe {
                 waveOutPrepareHeader(hwo, &mut hdrs[i], hdr_size);
                 waveOutWrite(hwo, &mut hdrs[i], hdr_size);
@@ -409,7 +498,16 @@ fn starte_winmm_audio_thread(
                     unsafe {
                         waveOutUnprepareHeader(hwo, &mut hdrs[i], hdr_size);
                     }
-                    fuelle_buffer(&mut buffers[i], &mut pat_idx, &mut bonk_pos, &mut bekannter_bonk);
+                    fuelle_buffer(
+                        &mut buffers[i],
+                        &mut pat_idx,
+                        &mut bonk_pos,
+                        &mut schritt_pos,
+                        &mut chime_pos,
+                        &mut bekannter_bonk,
+                        &mut bekannter_schritt,
+                        &mut bekannter_chime,
+                    );
                     hdrs[i].dw_flags = 0;
                     unsafe {
                         waveOutPrepareHeader(hwo, &mut hdrs[i], hdr_size);

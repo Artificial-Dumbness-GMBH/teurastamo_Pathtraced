@@ -8,10 +8,12 @@ use crate::{
     audio::AudioStatus,
     fotomodus::FotomodusStatus,
     grafik_settings::GrafikEinstellungen,
+    interaktion::InteraktionsStatus,
     native_upscaler::UpscalerModus,
     net::{NetzClient, VerbindungsStatus},
     rt_renderer::{RenderModus, RtStatus, DISPLAY_H, DISPLAY_W},
     shader::TagNachtZustand,
+    steuerung::SpielerZustand,
     sync::{tier_farbe, AusgewaehlterZwinger},
     szene::ANZAHL_ZWINGER,
 };
@@ -51,6 +53,18 @@ struct HudBonkBanner;
 
 #[derive(Component)]
 struct HudBonkText;
+
+#[derive(Component)]
+struct HudInteraktionHinweis;
+
+#[derive(Component)]
+struct HudInteraktionText;
+
+#[derive(Component)]
+struct HudSpielerText;
+
+#[derive(Component)]
+struct HudAusdauerFill;
 
 pub struct HudPlugin;
 
@@ -219,10 +233,83 @@ fn hud_aufbauen(mut commands: Commands) {
                 ));
                 bar.spawn((
                     Text::new(
-                        "WASD | Maus | K/LMB: Klaps | M: Sound | V: Hoehe | 1-8/Klick | N/X/T/Space/U | R: RT/PT | F3: Denoiser | G/H: FSR/XeSS | F1/F2 | L | F: Foto",
+                        "WASD | Shift: Sprint | C/Ctrl: Ducken | J: Springen | Tab: Lampe | I: Interaktion | K/LMB: Klaps | V: Flug | R/F3/G/H/F1 | M: Audio | F: Foto",
                     ),
-                    klein_font,
+                    klein_font.clone(),
                     TextColor(Color::srgb_u8(214, 186, 154)),
+                ));
+            });
+
+            // Spieler-Status & Ausdauer-Leiste ueber der Statusleiste links
+            root.spawn((
+                Node {
+                    position_type: PositionType::Absolute,
+                    left: px(15.0),
+                    bottom: px(106.0),
+                    width: px(370.0),
+                    padding: UiRect::axes(px(12.0), px(8.0)),
+                    row_gap: px(5.0),
+                    flex_direction: FlexDirection::Column,
+                    border_radius: BorderRadius::all(px(10.0)),
+                    ..default()
+                },
+                BackgroundColor(panel_bg),
+            ))
+            .with_children(|sp| {
+                sp.spawn((
+                    HudSpielerText,
+                    Text::new("Modus: Laufen | Hof | Lampe [Tab]: Aus | Ausdauer: 100%"),
+                    klein_font.clone(),
+                    TextColor(Color::srgb_u8(248, 232, 208)),
+                ));
+                sp.spawn((
+                    Node {
+                        width: percent(100),
+                        height: px(7.0),
+                        border_radius: BorderRadius::all(px(4.0)),
+                        ..default()
+                    },
+                    BackgroundColor(Color::srgba_u8(24, 18, 14, 180)),
+                ))
+                .with_children(|track| {
+                    track.spawn((
+                        HudAusdauerFill,
+                        Node {
+                            width: percent(100),
+                            height: percent(100),
+                            border_radius: BorderRadius::all(px(4.0)),
+                            ..default()
+                        },
+                        BackgroundColor(Color::srgb_u8(118, 214, 114)),
+                    ));
+                });
+            });
+
+            // Kontext-Hinweis unter dem Fadenkreuz ([I] Interagieren / Streicheln / Tuer)
+            root.spawn((
+                HudInteraktionHinweis,
+                Node {
+                    position_type: PositionType::Absolute,
+                    top: percent(54),
+                    left: percent(25),
+                    right: percent(25),
+                    padding: UiRect::axes(px(14.0), px(7.0)),
+                    justify_content: JustifyContent::Center,
+                    border_radius: BorderRadius::all(px(10.0)),
+                    ..default()
+                },
+                BackgroundColor(Color::srgba_u8(36, 26, 18, 224)),
+                Visibility::Hidden,
+            ))
+            .with_children(|h| {
+                h.spawn((
+                    HudInteraktionText,
+                    Text::new(""),
+                    TextFont {
+                        font_size: FontSize::Px(14.5),
+                        ..default()
+                    },
+                    TextColor(Color::srgb_u8(255, 224, 148)),
                 ));
             });
 
@@ -283,10 +370,16 @@ fn hud_panel_aktualisieren(
     tag_nacht: Res<TagNachtZustand>,
     fotomodus: Res<FotomodusStatus>,
     feedback: Res<SchlagFeedback>,
+    interaktion: Res<InteraktionsStatus>,
     cursor: Query<&CursorOptions, With<PrimaryWindow>>,
     mut hud_vis: Query<
         &mut Visibility,
-        (With<HudWurzel>, Without<Fadenkreuz>, Without<HudBonkBanner>),
+        (
+            With<HudWurzel>,
+            Without<Fadenkreuz>,
+            Without<HudBonkBanner>,
+            Without<HudInteraktionHinweis>,
+        ),
     >,
     mut fadenkreuz_q: Query<
         (&mut Visibility, &mut Node, &mut BackgroundColor),
@@ -295,11 +388,18 @@ fn hud_panel_aktualisieren(
             Without<HudWurzel>,
             Without<HudZwingerFarbe>,
             Without<HudBonkBanner>,
+            Without<HudInteraktionHinweis>,
+            Without<HudAusdauerFill>,
         ),
     >,
     mut bonk_vis: Query<
         &mut Visibility,
-        (With<HudBonkBanner>, Without<HudWurzel>, Without<Fadenkreuz>),
+        (
+            With<HudBonkBanner>,
+            Without<HudWurzel>,
+            Without<Fadenkreuz>,
+            Without<HudInteraktionHinweis>,
+        ),
     >,
     mut kopf_q: Query<
         &mut Text,
@@ -387,14 +487,19 @@ fn hud_panel_aktualisieren(
         }
     }
 
+    let toast_msg = feedback
+        .meldung
+        .as_ref()
+        .or(interaktion.meldung.as_ref())
+        .map(|(m, _)| m);
     for mut vis in &mut bonk_vis {
-        *vis = if !fotomodus.aktiv && feedback.meldung.is_some() {
+        *vis = if !fotomodus.aktiv && toast_msg.is_some() {
             Visibility::Visible
         } else {
             Visibility::Hidden
         };
     }
-    if let Some((msg, _)) = &feedback.meldung {
+    if let Some(msg) = toast_msg {
         for mut txt in &mut bonk_text_q {
             txt.0 = msg.clone();
         }
@@ -498,12 +603,16 @@ fn hud_status_aktualisieren(
     rt_status: Res<RtStatus>,
     settings: Res<GrafikEinstellungen>,
     audio_status: Res<AudioStatus>,
+    interaktion: Res<InteraktionsStatus>,
+    spieler: Res<SpielerZustand>,
     mut status_q: Query<
         (&mut Text, &mut TextColor),
         (
             With<HudStatusText>,
             Without<HudVerlaufText>,
             Without<HudGrafikText>,
+            Without<HudInteraktionText>,
+            Without<HudSpielerText>,
         ),
     >,
     mut verlauf_q: Query<
@@ -512,6 +621,8 @@ fn hud_status_aktualisieren(
             With<HudVerlaufText>,
             Without<HudStatusText>,
             Without<HudGrafikText>,
+            Without<HudInteraktionText>,
+            Without<HudSpielerText>,
         ),
     >,
     mut grafik_q: Query<
@@ -520,11 +631,85 @@ fn hud_status_aktualisieren(
             With<HudGrafikText>,
             Without<HudStatusText>,
             Without<HudVerlaufText>,
+            Without<HudInteraktionText>,
+            Without<HudSpielerText>,
         ),
+    >,
+    mut hinweis_vis_q: Query<
+        &mut Visibility,
+        (
+            With<HudInteraktionHinweis>,
+            Without<HudWurzel>,
+            Without<Fadenkreuz>,
+            Without<HudBonkBanner>,
+        ),
+    >,
+    mut hinweis_txt_q: Query<
+        &mut Text,
+        (
+            With<HudInteraktionText>,
+            Without<HudStatusText>,
+            Without<HudVerlaufText>,
+            Without<HudGrafikText>,
+            Without<HudSpielerText>,
+        ),
+    >,
+    mut spieler_txt_q: Query<
+        &mut Text,
+        (
+            With<HudSpielerText>,
+            Without<HudStatusText>,
+            Without<HudVerlaufText>,
+            Without<HudGrafikText>,
+            Without<HudInteraktionText>,
+        ),
+    >,
+    mut ausdauer_fill_q: Query<
+        (&mut Node, &mut BackgroundColor),
+        (With<HudAusdauerFill>, Without<Fadenkreuz>, Without<HudZwingerFarbe>),
     >,
 ) {
     if fotomodus.aktiv {
         return;
+    }
+
+    for mut vis in &mut hinweis_vis_q {
+        *vis = if interaktion.hinweis.is_some() {
+            Visibility::Visible
+        } else {
+            Visibility::Hidden
+        };
+    }
+    if let Some(ref text) = interaktion.hinweis {
+        for mut t in &mut hinweis_txt_q {
+            t.0 = text.clone();
+        }
+    }
+
+    let modus_str = if spieler.flug_modus {
+        "Freiflug [V]"
+    } else if spieler.duckt {
+        "Geduckt [V]"
+    } else {
+        "Laufen [V]"
+    };
+    let ort_str = if spieler.drinnen { "Klinik/Schlachthaus" } else { "Hof" };
+    let lampe_str = if spieler.taschenlampe_an { "An" } else { "Aus" };
+    for mut t in &mut spieler_txt_q {
+        t.0 = format!(
+            "{modus_str} | {ort_str} | Lampe [Tab]: {lampe_str} | Ausdauer: {:.0}%",
+            spieler.ausdauer
+        );
+    }
+    for (mut node, mut bg) in &mut ausdauer_fill_q {
+        node.width = percent(spieler.ausdauer.clamp(0.0, 100.0));
+        bg.0 = if spieler.ausdauer > 45.0 {
+            Color::srgb_u8(118, 214, 114)
+        } else if spieler.ausdauer > 20.0 {
+            Color::srgb_u8(242, 168, 62)
+        } else {
+            Color::srgb_u8(224, 78, 56)
+        };
     }
 
     if let Some(zustand) = &netz.letzter_zustand {

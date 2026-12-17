@@ -4,6 +4,7 @@ mod figuren;
 mod fotomodus;
 mod grafik_settings;
 mod hud;
+mod interaktion;
 mod lokale_station;
 mod native_upscaler;
 mod net;
@@ -28,6 +29,7 @@ use figuren::FigurenPlugin;
 use fotomodus::FotomodusPlugin;
 use grafik_settings::GrafikSettingsPlugin;
 use hud::HudPlugin;
+use interaktion::InteraktionPlugin;
 use net::NetzPlugin;
 use rt_renderer::RtUpscalerPlugin;
 use shader::ShaderPlugin;
@@ -70,6 +72,7 @@ fn main() {
             AnimationenPlugin,
             AudioPlugin,
             SteuerungPlugin,
+            InteraktionPlugin,
             SyncPlugin,
             RtUpscalerPlugin,
             GrafikSettingsPlugin,
