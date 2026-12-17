@@ -10,6 +10,7 @@ use bevy::prelude::*;
 
 use crate::{
     animationen::{PatrickKapustochka, SchlagFeedback},
+    extras::Az5Zustand,
     interaktion::InteraktionsStatus,
     steuerung::{SpielKamera, SpielerZustand},
 };
@@ -30,6 +31,7 @@ struct AudioSteuerung {
     bonk_trigger: AtomicU32,
     schritt_trigger: AtomicU32,
     chime_trigger: AtomicU32,
+    az5_trigger: AtomicU32,
     stumm: AtomicBool,
     _beenden: Option<Arc<AtomicBool>>,
 }
@@ -57,6 +59,7 @@ impl Plugin for AudioPlugin {
         let bonk_samples = erzeuge_bonk_sfx();
         let schritt_samples = erzeuge_schritt_sfx();
         let chime_samples = erzeuge_chime_sfx();
+        let az5_samples = erzeuge_az5_sfx();
 
         let beenden = Arc::new(AtomicBool::new(false));
         let steuerung = Arc::new(AudioSteuerung {
@@ -65,6 +68,7 @@ impl Plugin for AudioPlugin {
             bonk_trigger: AtomicU32::new(0),
             schritt_trigger: AtomicU32::new(0),
             chime_trigger: AtomicU32::new(0),
+            az5_trigger: AtomicU32::new(0),
             stumm: AtomicBool::new(false),
             _beenden: Some(beenden.clone()),
         });
@@ -75,12 +79,20 @@ impl Plugin for AudioPlugin {
             bonk_samples,
             schritt_samples,
             chime_samples,
+            az5_samples,
             steuerung.clone(),
             beenden,
         );
 
         #[cfg(not(target_os = "windows"))]
-        let _ = (patrick_samples, bonk_samples, schritt_samples, chime_samples, beenden);
+        let _ = (
+            patrick_samples,
+            bonk_samples,
+            schritt_samples,
+            chime_samples,
+            az5_samples,
+            beenden,
+        );
 
         app.insert_resource(AudioStatus {
             stumm: false,
@@ -98,6 +110,7 @@ fn audio_aktualisieren(
     tasten: Res<ButtonInput<KeyCode>>,
     feedback: Res<SchlagFeedback>,
     interaktion: Res<InteraktionsStatus>,
+    az5: Res<Az5Zustand>,
     spieler: Res<SpielerZustand>,
     kamera: Query<&Transform, With<SpielKamera>>,
     patrick: Query<&Transform, With<PatrickKapustochka>>,
@@ -106,6 +119,7 @@ fn audio_aktualisieren(
     mut letzter_bonk: Local<u32>,
     mut letzter_schritt: Local<u32>,
     mut letzter_chime: Local<u32>,
+    mut letzter_az5: Local<u32>,
 ) {
     if tasten.just_pressed(KeyCode::KeyM) {
         status.stumm = !status.stumm;
@@ -123,6 +137,10 @@ fn audio_aktualisieren(
     if interaktion.chime_zaehler != *letzter_chime {
         *letzter_chime = interaktion.chime_zaehler;
         audio.0.chime_trigger.fetch_add(1, Ordering::Relaxed);
+    }
+    if az5.alarm_zaehler != *letzter_az5 {
+        *letzter_az5 = az5.alarm_zaehler;
+        audio.0.az5_trigger.fetch_add(1, Ordering::Relaxed);
     }
 
     if let (Ok(cam_tf), Ok(pat_tf)) = (kamera.single(), patrick.single()) {
@@ -314,12 +332,45 @@ fn erzeuge_chime_sfx() -> Arc<Vec<f32>> {
     Arc::new(out)
 }
 
+fn erzeuge_az5_sfx() -> Arc<Vec<f32>> {
+    // 7.0 s AZ-5 Reaktor-Not-Aus: Tiefer Klaxon-Sirenenpuls + Geiger-Knacken + Cherenkov-Brummen
+    let len = (AUDIO_SR as f32 * 7.0) as usize;
+    let mut out = Vec::with_capacity(len);
+    let mut seed: u32 = 0x5A35_1986;
+    for i in 0..len {
+        let t = i as f32 / AUDIO_SR as f32;
+        let klaxon_cycle = (t * 1.45) % 1.0;
+        let klaxon_on = if klaxon_cycle < 0.55 && t < 5.2 { 1.0 } else { 0.0 };
+        let klaxon_freq = 440.0 + (klaxon_cycle * 6.0).sin() * 48.0;
+        let klaxon = ((2.0 * std::f32::consts::PI * klaxon_freq * t).sin() * 0.65
+            + (2.0 * std::f32::consts::PI * (klaxon_freq * 1.5) * t).sin() * 0.25)
+            * klaxon_on
+            * 0.34;
+
+        // Cherenkov Sub-Bass-Brummen ab t = 2.8 s
+        let surge_env = ((t - 2.6) * 1.4).clamp(0.0, 1.0) * (1.0 - ((t - 5.8).max(0.0) / 1.2)).clamp(0.0, 1.0);
+        let sub = (2.0 * std::f32::consts::PI * 58.0 * t).sin() * 0.38
+            + (2.0 * std::f32::consts::PI * 116.0 * t).sin() * 0.16;
+
+        // Geigerzaehler-Impulse (haeufiger waehrend des Peaks)
+        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        let rnd = (seed >> 16) as f32 / 65535.0;
+        let rate = if t > 2.8 { 0.032 } else { 0.009 };
+        let click = if rnd < rate { 0.48 } else { 0.0 };
+
+        let env = (1.0 - ((t - 6.3).max(0.0) / 0.7)).clamp(0.0, 1.0);
+        out.push(((klaxon + sub * surge_env + click) * env).clamp(-0.92, 0.92));
+    }
+    Arc::new(out)
+}
+
 #[cfg(target_os = "windows")]
 fn starte_winmm_audio_thread(
     patrick: Arc<Vec<f32>>,
     bonk: Arc<Vec<f32>>,
     schritt: Arc<Vec<f32>>,
     chime: Arc<Vec<f32>>,
+    az5_sfx: Arc<Vec<f32>>,
     steuerung: Arc<AudioSteuerung>,
     beenden: Arc<AtomicBool>,
 ) {
@@ -406,18 +457,22 @@ fn starte_winmm_audio_thread(
         let mut bonk_pos: Option<usize> = None;
         let mut schritt_pos: Option<usize> = None;
         let mut chime_pos: Option<usize> = None;
+        let mut az5_pos: Option<usize> = None;
         let mut bekannter_bonk: u32 = steuerung.bonk_trigger.load(Ordering::Relaxed);
         let mut bekannter_schritt: u32 = steuerung.schritt_trigger.load(Ordering::Relaxed);
         let mut bekannter_chime: u32 = steuerung.chime_trigger.load(Ordering::Relaxed);
+        let mut bekannter_az5: u32 = steuerung.az5_trigger.load(Ordering::Relaxed);
 
         let fuelle_buffer = |dst: &mut [i16],
                              pat_idx: &mut usize,
                              bonk_pos: &mut Option<usize>,
                              schritt_pos: &mut Option<usize>,
                              chime_pos: &mut Option<usize>,
+                             az5_pos: &mut Option<usize>,
                              bekannter_bonk: &mut u32,
                              bekannter_schritt: &mut u32,
-                             bekannter_chime: &mut u32| {
+                             bekannter_chime: &mut u32,
+                             bekannter_az5: &mut u32| {
             let stumm = steuerung.stumm.load(Ordering::Relaxed);
             let cur_bonk = steuerung.bonk_trigger.load(Ordering::Relaxed);
             if cur_bonk != *bekannter_bonk {
@@ -433,6 +488,11 @@ fn starte_winmm_audio_thread(
             if cur_chime != *bekannter_chime {
                 *bekannter_chime = cur_chime;
                 *chime_pos = Some(0);
+            }
+            let cur_az5 = steuerung.az5_trigger.load(Ordering::Relaxed);
+            if cur_az5 != *bekannter_az5 {
+                *bekannter_az5 = cur_az5;
+                *az5_pos = Some(0);
             }
             let (gl, gr) = if stumm {
                 (0.0, 0.0)
@@ -465,7 +525,8 @@ fn starte_winmm_audio_thread(
                 let b = step_sample(bonk_pos, &bonk, 0.78);
                 let stp = step_sample(schritt_pos, &schritt, 0.55);
                 let chm = step_sample(chime_pos, &chime, 0.65);
-                let sfx = b + stp + chm;
+                let az = step_sample(az5_pos, &az5_sfx, 0.72);
+                let sfx = b + stp + chm + az;
                 let l = ((p * gl + sfx) * 32000.0).clamp(-32767.0, 32767.0) as i16;
                 let r = ((p * gr + sfx) * 32000.0).clamp(-32767.0, 32767.0) as i16;
                 dst[f * 2] = l;
@@ -481,9 +542,11 @@ fn starte_winmm_audio_thread(
                 &mut bonk_pos,
                 &mut schritt_pos,
                 &mut chime_pos,
+                &mut az5_pos,
                 &mut bekannter_bonk,
                 &mut bekannter_schritt,
                 &mut bekannter_chime,
+                &mut bekannter_az5,
             );
             unsafe {
                 waveOutPrepareHeader(hwo, &mut hdrs[i], hdr_size);
@@ -504,9 +567,11 @@ fn starte_winmm_audio_thread(
                         &mut bonk_pos,
                         &mut schritt_pos,
                         &mut chime_pos,
+                        &mut az5_pos,
                         &mut bekannter_bonk,
                         &mut bekannter_schritt,
                         &mut bekannter_chime,
+                        &mut bekannter_az5,
                     );
                     hdrs[i].dw_flags = 0;
                     unsafe {

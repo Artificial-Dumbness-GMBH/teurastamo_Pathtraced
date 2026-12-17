@@ -6,6 +6,7 @@ use bevy::{
 use crate::{
     animationen::SchlagFeedback,
     audio::AudioStatus,
+    extras::Az5Zustand,
     fotomodus::FotomodusStatus,
     grafik_settings::GrafikEinstellungen,
     interaktion::InteraktionsStatus,
@@ -364,13 +365,19 @@ fn hud_aufbauen(mut commands: Commands) {
         });
 }
 
+#[derive(bevy::ecs::system::SystemParam)]
+struct HudPanelResourcen<'w> {
+    netz: Res<'w, NetzClient>,
+    ausgewaehlt: Res<'w, AusgewaehlterZwinger>,
+    tag_nacht: Res<'w, TagNachtZustand>,
+    fotomodus: Res<'w, FotomodusStatus>,
+    feedback: Res<'w, SchlagFeedback>,
+    interaktion: Res<'w, InteraktionsStatus>,
+    az5: Res<'w, Az5Zustand>,
+}
+
 fn hud_panel_aktualisieren(
-    netz: Res<NetzClient>,
-    ausgewaehlt: Res<AusgewaehlterZwinger>,
-    tag_nacht: Res<TagNachtZustand>,
-    fotomodus: Res<FotomodusStatus>,
-    feedback: Res<SchlagFeedback>,
-    interaktion: Res<InteraktionsStatus>,
+    res: HudPanelResourcen,
     cursor: Query<&CursorOptions, With<PrimaryWindow>>,
     mut hud_vis: Query<
         &mut Visibility,
@@ -452,18 +459,18 @@ fn hud_panel_aktualisieren(
     >,
 ) {
     for mut vis in &mut hud_vis {
-        *vis = if fotomodus.aktiv {
+        *vis = if res.fotomodus.aktiv {
             Visibility::Hidden
         } else {
             Visibility::Visible
         };
     }
 
-    let gesperrt = !fotomodus.aktiv
+    let gesperrt = !res.fotomodus.aktiv
         && cursor
             .iter()
             .any(|o| o.grab_mode == CursorGrabMode::Locked);
-    let schwung = feedback.schwung_timer > 0.0;
+    let schwung = res.feedback.schwung_timer > 0.0;
     for (mut vis, mut node, mut bg) in &mut fadenkreuz_q {
         *vis = if gesperrt {
             Visibility::Visible
@@ -487,32 +494,47 @@ fn hud_panel_aktualisieren(
         }
     }
 
-    let toast_msg = feedback
-        .meldung
-        .as_ref()
-        .or(interaktion.meldung.as_ref())
-        .map(|(m, _)| m);
+    let az5_live = if res.az5.aktiv {
+        Some(format!(
+            "⚠ AZ-5 AKTIV ({:.1}s) | {:.0} Roentgen/h{}",
+            res.az5.timer,
+            res.az5.roentgen,
+            res.az5
+                .meldung
+                .as_ref()
+                .map(|(m, _)| format!(" – {m}"))
+                .unwrap_or_default()
+        ))
+    } else {
+        res.az5.meldung.as_ref().map(|(m, _)| m.clone())
+    };
+    let toast_msg: Option<String> = az5_live
+        .or_else(|| res.feedback.meldung.as_ref().map(|(m, _)| m.clone()))
+        .or_else(|| res.interaktion.meldung.as_ref().map(|(m, _)| m.clone()));
     for mut vis in &mut bonk_vis {
-        *vis = if !fotomodus.aktiv && toast_msg.is_some() {
+        *vis = if !res.fotomodus.aktiv && toast_msg.is_some() {
             Visibility::Visible
         } else {
             Visibility::Hidden
         };
     }
-    if let Some(msg) = toast_msg {
+    if let Some(ref msg) = toast_msg {
         for mut txt in &mut bonk_text_q {
             txt.0 = msg.clone();
         }
     }
 
-    if fotomodus.aktiv {
+    if res.fotomodus.aktiv {
         return;
     }
 
-    let verbindungs_text = match netz.status {
+    let verbindungs_text = match res.netz.status {
         VerbindungsStatus::Lokal => "lokal: List/Queue/Stack",
         VerbindungsStatus::Verbunden => "Java-Server verbunden",
     };
+    let netz = &res.netz;
+    let ausgewaehlt = &res.ausgewaehlt;
+    let tag_nacht = &res.tag_nacht;
     let tageszeit = tag_nacht.label();
     for mut text in &mut kopf_q {
         text.0 = format!("TierheimPlus 3D  [{verbindungs_text} | {tageszeit}]");
@@ -604,6 +626,7 @@ fn hud_status_aktualisieren(
     settings: Res<GrafikEinstellungen>,
     audio_status: Res<AudioStatus>,
     interaktion: Res<InteraktionsStatus>,
+    az5: Res<Az5Zustand>,
     spieler: Res<SpielerZustand>,
     mut status_q: Query<
         (&mut Text, &mut TextColor),
@@ -697,8 +720,8 @@ fn hud_status_aktualisieren(
     let lampe_str = if spieler.taschenlampe_an { "An" } else { "Aus" };
     for mut t in &mut spieler_txt_q {
         t.0 = format!(
-            "{modus_str} | {ort_str} | Lampe [Tab]: {lampe_str} | Ausdauer: {:.0}%",
-            spieler.ausdauer
+            "{modus_str} | {ort_str} | Lampe [Tab]: {lampe_str} | Tore: {} | Gold-Kohl: {}/{} | [F5] AZ-5",
+            az5.tore, az5.gold_kohl_gesammelt, az5.gold_kohl_gesamt
         );
     }
     for (mut node, mut bg) in &mut ausdauer_fill_q {

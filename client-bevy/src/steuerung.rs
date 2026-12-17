@@ -7,6 +7,7 @@ use bevy::{
 };
 
 use crate::{
+    extras::Az5Zustand,
     fotomodus::FotomodusStatus,
     sync::zwinger_treffer,
     szene::KollisionsWelt,
@@ -208,6 +209,7 @@ fn kamera_bewegen(
     mausrad: Res<AccumulatedMouseScroll>,
     fotomodus: Res<FotomodusStatus>,
     welt: Res<KollisionsWelt>,
+    az5: Res<Az5Zustand>,
     mut spieler: ResMut<SpielerZustand>,
     mut kamera: Query<(&mut Transform, &mut Projection), With<SpielKamera>>,
     mut lampe_q: Query<&mut SpotLight, With<TaschenlampeLicht>>,
@@ -303,8 +305,13 @@ fn kamera_bewegen(
             strafe_input * 0.021
         };
         spieler.strafe_roll += (ziel_roll - spieler.strafe_roll) * (10.0 * dt).min(1.0);
+        let shake_roll = if az5.shake_intensitaet > 0.001 {
+            (zeit.elapsed_secs() * 43.0).sin() * az5.shake_intensitaet * 0.12
+        } else {
+            0.0
+        };
         let (yaw, pitch, _) = transform.rotation.to_euler(EulerRot::YXZ);
-        transform.rotation = Quat::from_euler(EulerRot::YXZ, yaw, pitch, spieler.strafe_roll);
+        transform.rotation = Quat::from_euler(EulerRot::YXZ, yaw, pitch, spieler.strafe_roll + shake_roll);
 
         // Dynamisches Kamera-FOV fuer Sprint / Ducken
         if let Projection::Perspective(ref mut p) = *proj {
@@ -392,7 +399,12 @@ fn kamera_bewegen(
                 bob = schritt_phase.sin() * if ducken { 0.016 } else { 0.032 };
             }
 
-            let target_cam_y = *fuss_y + ziel_augen_y + bob - spieler.land_dip;
+            let shake_y = if az5.shake_intensitaet > 0.001 {
+                (zeit.elapsed_secs() * 51.0).sin() * az5.shake_intensitaet * 0.25
+            } else {
+                0.0
+            };
+            let target_cam_y = *fuss_y + ziel_augen_y + bob - spieler.land_dip + shake_y;
             transform.translation.y += (target_cam_y - transform.translation.y) * (16.0 * dt).min(1.0);
         }
 

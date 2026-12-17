@@ -2,6 +2,7 @@ use bevy::prelude::*;
 
 use crate::{
     animationen::SchlagbaresTier,
+    extras::{Az5Zustand, AZ5_PULT_POS},
     fotomodus::FotomodusStatus,
     net::NetzClient,
     protokoll::Befehl,
@@ -59,6 +60,7 @@ fn schlachthaus_tuer_animieren(
 #[derive(Clone)]
 enum InteraktionsZiel {
     Tuer { offener_text: bool },
+    Az5Pult,
     Patrick(Vec3),
     Tier { name: String, pos: Vec3 },
     Rezeption,
@@ -93,6 +95,7 @@ fn welt_interaktion(
     tasten: Res<ButtonInput<KeyCode>>,
     fotomodus: Res<FotomodusStatus>,
     netz: Res<NetzClient>,
+    mut az5: ResMut<Az5Zustand>,
     mut spieler: ResMut<SpielerZustand>,
     mut status: ResMut<InteraktionsStatus>,
     kamera: Query<
@@ -152,6 +155,15 @@ fn welt_interaktion(
                 },
             );
         }
+    }
+
+    // 1b. AZ-5 Reaktor-Not-Aus-Pult im Schlachthaus
+    if let Some(d) = ray_punkt_treffer(cam_pos, cam_fwd, AZ5_PULT_POS + Vec3::Y * 1.1, 4.8, 1.2) {
+        merke(
+            d,
+            format!("[I] AZ-5 NOT-AUS druecken! ({:.1} Roentgen)", az5.roentgen),
+            InteraktionsZiel::Az5Pult,
+        );
     }
 
     // 2. Tiere & Patrick Kapustochka
@@ -236,6 +248,9 @@ fn welt_interaktion(
                 "Schlachthaus-Stahltuer geoeffnet!"
             };
             status.meldung = Some((msg.to_owned(), 2.4));
+        }
+        InteraktionsZiel::Az5Pult => {
+            az5.ausloesen();
         }
         InteraktionsZiel::Patrick(pos) => {
             let stern_mesh = meshes.add(Cuboid::new(0.14, 0.14, 0.14));

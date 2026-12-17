@@ -1,6 +1,7 @@
 mod animationen;
 mod audio;
 mod bvh;
+mod extras;
 mod figuren;
 mod fotomodus;
 mod grafik_settings;
@@ -26,6 +27,7 @@ use bevy::{
         RenderPlugin,
     },
 };
+use extras::ExtrasPlugin;
 use figuren::FigurenPlugin;
 use fotomodus::FotomodusPlugin;
 use grafik_settings::GrafikSettingsPlugin;
@@ -71,6 +73,7 @@ fn main() {
             SzenePlugin,
             FigurenPlugin,
             AnimationenPlugin,
+            ExtrasPlugin,
             AudioPlugin,
             SteuerungPlugin,
             InteraktionPlugin,
