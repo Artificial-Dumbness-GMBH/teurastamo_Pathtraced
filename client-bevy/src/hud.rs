@@ -749,7 +749,7 @@ fn hud_status_aktualisieren(
     let fps = 1.0 / dt;
     let ms = dt * 1000.0;
     let dn_label = if rt_status.denoiser_aktiv {
-        "An (F3)"
+        "Neural+RC (F3)"
     } else {
         "Aus (F3)"
     };

@@ -24,9 +24,47 @@ struct GpuBox {
 @group(0) @binding(3) var<storage, read_write> accum_buf: array<vec4<f32>>;
 @group(0) @binding(4) var<uniform> params: RtParams;
 @group(0) @binding(5) var<storage, read> boxes_raw: array<vec4<f32>>;
+@group(0) @binding(6) var out_normal: texture_storage_2d<rgba16float, write>;
+@group(0) @binding(7) var out_albedo: texture_storage_2d<rgba16float, write>;
+@group(0) @binding(8) var<storage, read_write> radiance_cache: array<vec4<f32>>;
 
 const PI: f32 = 3.14159265;
 const INF: f32 = 1e20;
+const RC_MASK: u32 = 65535u;
+
+fn rc_slot(p: vec3<f32>, n: vec3<f32>) -> u32 {
+    let cell = vec3<i32>(floor(p * 1.53846));
+    var face = 0u;
+    if (abs(n.x) >= abs(n.y) && abs(n.x) >= abs(n.z)) {
+        face = select(1u, 0u, n.x >= 0.0);
+    } else if (abs(n.y) >= abs(n.x) && abs(n.y) >= abs(n.z)) {
+        face = select(3u, 2u, n.y >= 0.0);
+    } else {
+        face = select(5u, 4u, n.z >= 0.0);
+    }
+    var h = bitcast<u32>(cell.x) * 73856093u
+        ^ bitcast<u32>(cell.y) * 19349663u
+        ^ bitcast<u32>(cell.z) * 83492791u
+        ^ (face * 2654435761u);
+    h ^= h >> 16u;
+    h *= 0x7feb352du;
+    h ^= h >> 15u;
+    return h & RC_MASK;
+}
+
+fn rc_query(p: vec3<f32>, n: vec3<f32>) -> vec4<f32> {
+    let c = radiance_cache[rc_slot(p, n)];
+    return vec4<f32>(max(c.rgb, vec3<f32>(0.0)), c.w);
+}
+
+fn rc_update(p: vec3<f32>, n: vec3<f32>, irr: vec3<f32>, reset: bool) {
+    let slot = rc_slot(p, n);
+    let clamped = clamp(irr, vec3<f32>(0.0), vec3<f32>(12.0));
+    let prev = radiance_cache[slot];
+    let count = select(min(prev.w + 1.0, 48.0), 1.0, reset || prev.w < 0.5);
+    let alpha = select(max(0.06, 1.0 / count), 1.0, reset || prev.w < 0.5);
+    radiance_cache[slot] = vec4<f32>(mix(prev.rgb, clamped, alpha), count);
+}
 
 fn load_box(idx: u32) -> GpuBox {
     let base = idx * 3u;
@@ -351,10 +389,19 @@ fn ground_albedo(p: vec3<f32>) -> vec3<f32> {
     return clamp(base * (1.0 + grain), vec3<f32>(0.0), vec3<f32>(1.0));
 }
 
-fn shade_raytracing(ro_in: vec3<f32>, rd_in: vec3<f32>, rng: ptr<function, u32>) -> vec4<f32> {
+struct PrimarySample {
+    rad: vec3<f32>,
+    hit_t: f32,
+    normal: vec3<f32>,
+    albedo: vec3<f32>,
+    roughness: f32,
+    is_surface: f32,
+};
+
+fn shade_raytracing(ro_in: vec3<f32>, rd_in: vec3<f32>, rng: ptr<function, u32>, reset_rc: bool) -> PrimarySample {
     let hit = trace_scene(ro_in, rd_in, INF);
     if (hit.box_idx == -1) {
-        return vec4<f32>(eval_sky(rd_in, true), -1.0);
+        return PrimarySample(eval_sky(rd_in, true), -1.0, vec3<f32>(0.0), vec3<f32>(1.0), 1.0, 0.0);
     }
 
     let hit_p = ro_in + rd_in * hit.t;
@@ -388,7 +435,13 @@ fn shade_raytracing(ro_in: vec3<f32>, rd_in: vec3<f32>, rng: ptr<function, u32>)
         + eval_clinic_point_lights(hit_p, n_geo, n, v, albedo, roughness, metallic);
     rad += direct;
 
-    // 2-Ray RTAO fuer kontaktierten Raum-Schatten
+    // Radiance Cache im Weltkoordinaten-Gitter abfragen & mit direktem Licht fuettern
+    let cached = rc_query(hit_p, n_geo);
+    let diff_weight = (vec3<f32>(1.0) - f_view) * (1.0 - metallic);
+    let direct_irr = direct / max(albedo, vec3<f32>(0.12)) + vec3<f32>(emissive);
+    rc_update(hit_p, n_geo, direct_irr, reset_rc);
+
+    // 2-Ray RTAO fuer kontaktierten Raum-Schatten + konvergierter Cache-GI
     var ao = 0.0;
     for (var k = 0; k < 2; k = k + 1) {
         let ao_dir = cosine_hemisphere(n_geo, rng);
@@ -397,9 +450,9 @@ fn shade_raytracing(ro_in: vec3<f32>, rd_in: vec3<f32>, rng: ptr<function, u32>)
         }
     }
 
-    // Indirektes Himmelslicht (diffuse Energieerhaltung) + GGX-gesampelte 1-Bounce Reflection
-    let sky_hemi = eval_sky(normalize(vec3<f32>(n.x, max(n.y, 0.12), n.z)), false) * (0.24 * ao);
-    rad += albedo * (vec3<f32>(1.0) - f_view) * (1.0 - metallic) * sky_hemi;
+    let sky_hemi = eval_sky(normalize(vec3<f32>(n.x, max(n.y, 0.12), n.z)), false) * (0.22 * ao);
+    let cache_gi = cached.rgb * min(cached.w / 8.0, 1.0) * (0.26 * ao);
+    rad += albedo * diff_weight * (sky_hemi + cache_gi);
 
     let refl_weight = f_view * mix(1.0, 0.35, roughness * roughness);
     let refl_luma = max(refl_weight.r, max(refl_weight.g, refl_weight.b));
@@ -446,24 +499,25 @@ fn shade_raytracing(ro_in: vec3<f32>, rd_in: vec3<f32>, rng: ptr<function, u32>)
         rad = mix(rad, eval_sky(rd_in, false), fog_t);
     }
 
-    return vec4<f32>(rad, hit.t);
+    return PrimarySample(rad, hit.t, n, max(albedo, vec3<f32>(0.12)), roughness, 1.0);
 }
 
-fn shade_pathtracing(ro_in: vec3<f32>, rd_in: vec3<f32>, rng: ptr<function, u32>) -> vec4<f32> {
+fn shade_pathtracing(ro_in: vec3<f32>, rd_in: vec3<f32>, rng: ptr<function, u32>, reset_rc: bool) -> PrimarySample {
     var ro = ro_in;
     var rd = rd_in;
     var throughput = vec3<f32>(1.0);
     var radiance = vec3<f32>(0.0);
     var first_t = -1.0;
+    var first_n = vec3<f32>(0.0);
+    var first_albedo = vec3<f32>(1.0);
+    var first_rough = 1.0;
+    var is_surface = 0.0;
 
     for (var bounce = 0; bounce < 3; bounce = bounce + 1) {
         let hit = trace_scene(ro, rd, INF);
         if (hit.box_idx == -1) {
             radiance += throughput * eval_sky(rd, bounce == 0);
             break;
-        }
-        if (bounce == 0) {
-            first_t = hit.t;
         }
 
         let hit_p = ro + rd * hit.t;
@@ -487,14 +541,34 @@ fn shade_pathtracing(ro_in: vec3<f32>, rd_in: vec3<f32>, rng: ptr<function, u32>
         let n = nr.xyz;
         roughness = nr.w;
 
+        if (bounce == 0) {
+            first_t = hit.t;
+            first_n = n;
+            first_albedo = max(albedo, vec3<f32>(0.12));
+            first_rough = roughness;
+            is_surface = 1.0;
+        }
+
         if (emissive > 0.0) {
             radiance += throughput * albedo * emissive;
         }
 
-        // Direkte Sonne + Klinik-Lichter (Cook-Torrance GGX Next-Event Estimation)
+        // Direkte Sonne + Klinik-Lichter (Cook-Torrance GGX NEE) + Radiance Cache Update
         let direct = eval_direct_sun(hit_p, n_geo, n, v, albedo, roughness, metallic, rng)
             + eval_clinic_point_lights(hit_p, n_geo, n, v, albedo, roughness, metallic);
         radiance += throughput * direct;
+
+        let local_irr = direct / max(albedo, vec3<f32>(0.12)) + vec3<f32>(emissive);
+        let prev_rc = rc_query(hit_p, n_geo);
+        rc_update(hit_p, n_geo, local_irr, reset_rc && bounce == 0);
+
+        // Radiance Caching: Auf Bounce >= 1 bei rauen/diffusen Oberflaechen den konvergierten
+        // Cache-GI-Wert abrufen und Pfad varianzarm beenden (reduziert PT-Noise dramatisch!)
+        let cache_conf = min(prev_rc.w / 6.0, 1.0);
+        if (bounce >= 1 && roughness > 0.35 && cache_conf > 0.30) {
+            radiance += throughput * albedo * (1.0 - metallic) * prev_rc.rgb * (0.48 * cache_conf);
+            break;
+        }
 
         // Indirekter Bounce mit Fresnel-Lobe-Auswahl & GGX Importance Sampling
         let f0 = mix(vec3<f32>(0.04), albedo, metallic);
@@ -515,7 +589,7 @@ fn shade_pathtracing(ro_in: vec3<f32>, rd_in: vec3<f32>, rng: ptr<function, u32>
             let vdoth = max(dot(v, h), 1e-4);
             let f = fresnel_schlick(vdoth, f0);
             let g = geometry_smith(ndotv, ndotl, roughness);
-            throughput *= min((f * g * vdoth) / max(ndotv * ndoth * spec_prob, 1e-4), vec3<f32>(4.0));
+            throughput *= min((f * g * vdoth) / max(ndotv * ndoth * spec_prob, 1e-4), vec3<f32>(3.5));
             rd = l;
         } else {
             var l = cosine_hemisphere(n, rng);
@@ -533,7 +607,7 @@ fn shade_pathtracing(ro_in: vec3<f32>, rd_in: vec3<f32>, rng: ptr<function, u32>
         radiance = mix(radiance, eval_sky(rd_in, false), fog_t);
     }
 
-    return vec4<f32>(radiance, first_t);
+    return PrimarySample(radiance, first_t, first_n, first_albedo, first_rough, is_surface);
 }
 
 @compute @workgroup_size(8, 8, 1)
@@ -547,8 +621,10 @@ fn trace_realtime(@builtin(global_invocation_id) gid: vec3<u32>) {
     let pixel_idx = gid.y * w + gid.x;
     let frame_idx = params.dims.z;
     let mode = params.dims.w;
+    let reset_rc = params.counts.y != 0u;
 
-    var rng = pixel_idx * 1973u + (frame_idx & 65535u) * 9277u + 26699u;
+    var rng = pixel_idx * 1973u + (frame_idx * 2654435761u) + 26699u;
+    _ = pcg_next(&rng);
 
     let jx = params.jitter_and_planes.x;
     let jy = params.jitter_and_planes.y;
@@ -565,20 +641,21 @@ fn trace_realtime(@builtin(global_invocation_id) gid: vec3<u32>) {
             + params.cam_up.xyz * (ndc_y * tan_half_fov)
     );
 
-    var sample_res = vec4<f32>(0.0);
+    var primary = PrimarySample(vec3<f32>(0.0), -1.0, vec3<f32>(0.0), vec3<f32>(1.0), 1.0, 0.0);
     if (mode == 2u) {
-        // 2 SPP pro Frame fuer spuerbar ruhigeres Echtzeit-Pathtracing
-        let s0 = shade_pathtracing(ro, rd, &rng);
-        let s1 = shade_pathtracing(ro, rd, &rng);
-        sample_res = vec4<f32>(0.5 * (s0.rgb + s1.rgb), s0.w);
+        // 2 SPP pro Frame in Radiance-Cache Pathtracing + G-Buffer Demodulation
+        let s0 = shade_pathtracing(ro, rd, &rng, reset_rc);
+        let s1 = shade_pathtracing(ro, rd, &rng, false);
+        primary = s0;
+        primary.rad = 0.5 * (s0.rad + s1.rad);
     } else {
-        sample_res = shade_raytracing(ro, rd, &rng);
+        primary = shade_raytracing(ro, rd, &rng, reset_rc);
     }
 
-    // Tiefe & Reprojektions-Motion-Vektoren fuer FSR 3.1.6 / FSR 4.1.1 / XeSS / TSR
+    // Tiefe & Reprojektions-Motion-Vektoren fuer FSR / XeSS / TSR + Neural Denoiser
     let near_z = params.jitter_and_planes.z;
     let far_z = params.jitter_and_planes.w;
-    let hit_t = sample_res.w;
+    let hit_t = primary.hit_t;
     let world_p = select(ro + rd * 320.0, ro + rd * hit_t, hit_t > 0.0);
 
     var depth_ndc = 1.0;
@@ -596,18 +673,21 @@ fn trace_realtime(@builtin(global_invocation_id) gid: vec3<u32>) {
         mv = prev_uv - cur_uv;
     }
 
-    // Rohes HDR-Sample an den GPU-Denoiser (denoiser.wgsl) weitergeben
-    var out_hdr = sample_res.rgb;
-    accum_buf[pixel_idx] = vec4<f32>(out_hdr, depth_ndc);
-
-    // Fireflies begrenzen fuer sauberes HDR-Upscaling
-    let luma = dot(out_hdr, vec3<f32>(0.2126, 0.7152, 0.0722));
-    if (luma > 16.0) {
-        out_hdr *= 16.0 / luma;
+    // Albedo-Demodulation: Beleuchtung vom Albedo trennen -> schaerfere Kanten nach Denoising!
+    var out_illum = primary.rad;
+    if (primary.is_surface > 0.5) {
+        out_illum = primary.rad / max(primary.albedo, vec3<f32>(0.12));
     }
+    let luma = dot(out_illum, vec3<f32>(0.2126, 0.7152, 0.0722));
+    if (luma > 24.0) {
+        out_illum *= 24.0 / luma;
+    }
+    accum_buf[pixel_idx] = vec4<f32>(out_illum, depth_ndc);
 
     let coord = vec2<i32>(i32(gid.x), i32(gid.y));
-    textureStore(out_color, coord, vec4<f32>(out_hdr, 1.0));
+    textureStore(out_color, coord, vec4<f32>(out_illum, 1.0));
     textureStore(out_depth, coord, vec4<f32>(depth_ndc, 0.0, 0.0, 1.0));
     textureStore(out_motion, coord, vec4<f32>(mv.x, mv.y, 0.0, 1.0));
+    textureStore(out_normal, coord, vec4<f32>(primary.normal, primary.roughness));
+    textureStore(out_albedo, coord, vec4<f32>(primary.albedo, primary.is_surface));
 }

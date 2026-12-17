@@ -133,7 +133,10 @@ pub struct RtStatus {
     pub upscale_params: UpscaleParamsGpu,
     pub denoise_params_p1: DenoiseParamsGpu,
     pub denoise_params_p2: DenoiseParamsGpu,
+    pub denoise_params_p3: DenoiseParamsGpu,
     pub color_hdr: Option<Handle<Image>>,
+    pub normal_tex: Option<Handle<Image>>,
+    pub albedo_tex: Option<Handle<Image>>,
     pub denoise_tmp: Option<Handle<Image>>,
     pub denoised_hdr: Option<Handle<Image>>,
     pub depth_tex: Option<Handle<Image>>,
@@ -141,6 +144,7 @@ pub struct RtStatus {
     pub native_upscaled: Option<Handle<Image>>,
     pub display_ldr: Option<Handle<Image>>,
     pub accum_buf: Option<Handle<ShaderBuffer>>,
+    pub radiance_cache: Option<Handle<ShaderBuffer>>,
     pub denoise_history: Option<Handle<ShaderBuffer>>,
     pub tsr_history: Option<Handle<ShaderBuffer>>,
     pub box_buf: Option<Handle<ShaderBuffer>>,
@@ -166,7 +170,10 @@ impl Default for RtStatus {
             upscale_params: UpscaleParamsGpu::default(),
             denoise_params_p1: DenoiseParamsGpu::default(),
             denoise_params_p2: DenoiseParamsGpu::default(),
+            denoise_params_p3: DenoiseParamsGpu::default(),
             color_hdr: None,
+            normal_tex: None,
+            albedo_tex: None,
             denoise_tmp: None,
             denoised_hdr: None,
             depth_tex: None,
@@ -174,6 +181,7 @@ impl Default for RtStatus {
             native_upscaled: None,
             display_ldr: None,
             accum_buf: None,
+            radiance_cache: None,
             denoise_history: None,
             tsr_history: None,
             box_buf: None,
@@ -303,6 +311,8 @@ fn rt_aufbauen(
     let rh = status.render_h;
 
     let color_hdr = erstelle_storage_textur(&mut images, rw, rh, TextureFormat::Rgba16Float);
+    let normal_tex = erstelle_storage_textur(&mut images, rw, rh, TextureFormat::Rgba16Float);
+    let albedo_tex = erstelle_storage_textur(&mut images, rw, rh, TextureFormat::Rgba16Float);
     let denoise_tmp = erstelle_storage_textur(&mut images, rw, rh, TextureFormat::Rgba16Float);
     let denoised_hdr = erstelle_storage_textur(&mut images, rw, rh, TextureFormat::Rgba16Float);
     let depth_tex = erstelle_storage_textur(&mut images, rw, rh, TextureFormat::R32Float);
@@ -316,6 +326,8 @@ fn rt_aufbauen(
         [0.0_f32; 4];
         (DISPLAY_W * DISPLAY_H) as usize
     ]));
+    // 65536 Weltkoordinaten-Zellen fuer Spatial-Hash Radiance Caching (~1 MB VRAM)
+    let radiance_cache = buffers.add(ShaderBuffer::from(vec![[0.0_f32; 4]; 65_536]));
     let denoise_history = buffers.add(ShaderBuffer::from(vec![
         [0.0_f32; 4];
         (DISPLAY_W * DISPLAY_H) as usize
@@ -327,6 +339,8 @@ fn rt_aufbauen(
     let box_buf = buffers.add(ShaderBuffer::from(vec![[0.0_f32; 4]; 3]));
 
     status.color_hdr = Some(color_hdr);
+    status.normal_tex = Some(normal_tex);
+    status.albedo_tex = Some(albedo_tex);
     status.denoise_tmp = Some(denoise_tmp);
     status.denoised_hdr = Some(denoised_hdr);
     status.depth_tex = Some(depth_tex);
@@ -334,6 +348,7 @@ fn rt_aufbauen(
     status.native_upscaled = Some(native_upscaled);
     status.display_ldr = Some(display_ldr.clone());
     status.accum_buf = Some(accum_buf);
+    status.radiance_cache = Some(radiance_cache);
     status.denoise_history = Some(denoise_history);
     status.tsr_history = Some(tsr_history);
     status.box_buf = Some(box_buf);
@@ -398,6 +413,8 @@ fn rt_steuern(
             status.render_w = ziel_w;
             status.render_h = ziel_h;
             passe_textur_groesse_an(&mut images, &status.color_hdr, ziel_w, ziel_h, TextureFormat::Rgba16Float);
+            passe_textur_groesse_an(&mut images, &status.normal_tex, ziel_w, ziel_h, TextureFormat::Rgba16Float);
+            passe_textur_groesse_an(&mut images, &status.albedo_tex, ziel_w, ziel_h, TextureFormat::Rgba16Float);
             passe_textur_groesse_an(&mut images, &status.denoise_tmp, ziel_w, ziel_h, TextureFormat::Rgba16Float);
             passe_textur_groesse_an(&mut images, &status.denoised_hdr, ziel_w, ziel_h, TextureFormat::Rgba16Float);
             passe_textur_groesse_an(&mut images, &status.depth_tex, ziel_w, ziel_h, TextureFormat::R32Float);
@@ -537,13 +554,17 @@ fn rt_frame_vorbereiten(
     };
     status.denoise_params_p2 = DenoiseParamsGpu {
         dims: UVec4::new(rw, rh, 2, mode_u32),
-        flags: Vec4::new(dn_en, reset_u32 as f32, 0.0, 0.0),
+        flags: Vec4::new(dn_en, reset_u32 as f32, 1.0, 0.0),
+    };
+    status.denoise_params_p3 = DenoiseParamsGpu {
+        dims: UVec4::new(rw, rh, 4, mode_u32),
+        flags: Vec4::new(dn_en, reset_u32 as f32, 2.0, 0.0),
     };
     status.reset_history = false;
 }
 
 // ============================================================================
-// RenderApp: RT/PT Compute + GPU A-Trous Denoiser + Native FSR/XeSS + TSR
+// RenderApp: RT/PT + Radiance Cache + 3-Pass Neural KPCN Denoiser + FSR/XeSS
 // ============================================================================
 
 #[derive(Resource)]
@@ -553,6 +574,7 @@ struct RtPipelines {
     dn_layout: BindGroupLayoutDescriptor,
     dn_pass1_pipeline: CachedComputePipelineId,
     dn_pass2_pipeline: CachedComputePipelineId,
+    dn_pass3_pipeline: CachedComputePipelineId,
     up_layout: BindGroupLayoutDescriptor,
     tsr_pipeline: CachedComputePipelineId,
     tonemap_pipeline: CachedComputePipelineId,
@@ -569,6 +591,7 @@ struct RtBindGroups {
     rt_bg: BindGroup,
     dn_bg1: BindGroup,
     dn_bg2: BindGroup,
+    dn_bg3: BindGroup,
     up_bg: BindGroup,
 }
 
@@ -588,6 +611,9 @@ fn init_rt_pipelines(
                 storage_buffer::<Vec<[f32; 4]>>(false),
                 uniform_buffer::<RtParamsGpu>(false),
                 storage_buffer_read_only::<Vec<[f32; 4]>>(false),
+                texture_storage_2d(TextureFormat::Rgba16Float, StorageTextureAccess::WriteOnly),
+                texture_storage_2d(TextureFormat::Rgba16Float, StorageTextureAccess::WriteOnly),
+                storage_buffer::<Vec<[f32; 4]>>(false),
             ),
         ),
     );
@@ -604,6 +630,8 @@ fn init_rt_pipelines(
         &BindGroupLayoutEntries::sequential(
             ShaderStages::COMPUTE,
             (
+                texture_2d(TextureSampleType::Float { filterable: false }),
+                texture_2d(TextureSampleType::Float { filterable: false }),
                 texture_2d(TextureSampleType::Float { filterable: false }),
                 texture_2d(TextureSampleType::Float { filterable: false }),
                 texture_2d(TextureSampleType::Float { filterable: false }),
@@ -625,6 +653,13 @@ fn init_rt_pipelines(
         layout: vec![dn_layout.clone()],
         shader: DENOISER_SHADER_HANDLE,
         entry_point: Some("denoise_pass2".into()),
+        ..default()
+    });
+    let dn_pass3_pipeline = pipeline_cache.queue_compute_pipeline(ComputePipelineDescriptor {
+        label: Some("RtDenoisePass3Remod".into()),
+        layout: vec![dn_layout.clone()],
+        shader: DENOISER_SHADER_HANDLE,
+        entry_point: Some("denoise_pass3_remod".into()),
         ..default()
     });
 
@@ -664,6 +699,7 @@ fn init_rt_pipelines(
         dn_layout,
         dn_pass1_pipeline,
         dn_pass2_pipeline,
+        dn_pass3_pipeline,
         up_layout,
         tsr_pipeline,
         tonemap_pipeline,
@@ -695,6 +731,8 @@ fn prepare_rt_bind_groups(
 
     let (
         Some(c_h),
+        Some(norm_h),
+        Some(alb_h),
         Some(dt_h),
         Some(dn_h),
         Some(d_h),
@@ -702,11 +740,14 @@ fn prepare_rt_bind_groups(
         Some(n_h),
         Some(o_h),
         Some(acc_h),
+        Some(rc_h),
         Some(dhist_h),
         Some(tsr_h),
         Some(box_h),
     ) = (
         &status.color_hdr,
+        &status.normal_tex,
+        &status.albedo_tex,
         &status.denoise_tmp,
         &status.denoised_hdr,
         &status.depth_tex,
@@ -714,6 +755,7 @@ fn prepare_rt_bind_groups(
         &status.native_upscaled,
         &status.display_ldr,
         &status.accum_buf,
+        &status.radiance_cache,
         &status.denoise_history,
         &status.tsr_history,
         &status.box_buf,
@@ -724,6 +766,8 @@ fn prepare_rt_bind_groups(
 
     let (
         Some(c_img),
+        Some(norm_img),
+        Some(alb_img),
         Some(dt_img),
         Some(dn_img),
         Some(d_img),
@@ -731,11 +775,14 @@ fn prepare_rt_bind_groups(
         Some(n_img),
         Some(o_img),
         Some(acc_buf),
+        Some(rc_buf),
         Some(dhist_buf),
         Some(tsr_buf),
         Some(box_buf),
     ) = (
         gpu_images.get(c_h),
+        gpu_images.get(norm_h),
+        gpu_images.get(alb_h),
         gpu_images.get(dt_h),
         gpu_images.get(dn_h),
         gpu_images.get(d_h),
@@ -743,6 +790,7 @@ fn prepare_rt_bind_groups(
         gpu_images.get(n_h),
         gpu_images.get(o_h),
         gpu_buffers.get(acc_h),
+        gpu_buffers.get(rc_h),
         gpu_buffers.get(dhist_h),
         gpu_buffers.get(tsr_h),
         gpu_buffers.get(box_h),
@@ -760,6 +808,9 @@ fn prepare_rt_bind_groups(
     let mut dn_ub2 = UniformBuffer::from(status.denoise_params_p2);
     dn_ub2.write_buffer(&render_device, &queue);
 
+    let mut dn_ub3 = UniformBuffer::from(status.denoise_params_p3);
+    dn_ub3.write_buffer(&render_device, &queue);
+
     let mut up_ub = UniformBuffer::from(status.upscale_params);
     up_ub.write_buffer(&render_device, &queue);
 
@@ -773,6 +824,9 @@ fn prepare_rt_bind_groups(
             acc_buf.buffer.as_entire_buffer_binding(),
             &rt_ub,
             box_buf.buffer.as_entire_buffer_binding(),
+            &norm_img.texture_view,
+            &alb_img.texture_view,
+            rc_buf.buffer.as_entire_buffer_binding(),
         )),
     );
 
@@ -784,8 +838,10 @@ fn prepare_rt_bind_groups(
             &c_img.texture_view,
             &d_img.texture_view,
             &m_img.texture_view,
+            &norm_img.texture_view,
+            &alb_img.texture_view,
             dhist_buf.buffer.as_entire_buffer_binding(),
-            &dt_img.texture_view,
+            &dn_img.texture_view,
             &dn_ub1,
         )),
     );
@@ -793,12 +849,28 @@ fn prepare_rt_bind_groups(
         Some("DenoisePass2BG"),
         &dn_layout,
         &BindGroupEntries::sequential((
+            &dn_img.texture_view,
+            &d_img.texture_view,
+            &m_img.texture_view,
+            &norm_img.texture_view,
+            &alb_img.texture_view,
+            dhist_buf.buffer.as_entire_buffer_binding(),
+            &dt_img.texture_view,
+            &dn_ub2,
+        )),
+    );
+    let dn_bg3 = render_device.create_bind_group(
+        Some("DenoisePass3BG"),
+        &dn_layout,
+        &BindGroupEntries::sequential((
             &dt_img.texture_view,
             &d_img.texture_view,
             &m_img.texture_view,
+            &norm_img.texture_view,
+            &alb_img.texture_view,
             dhist_buf.buffer.as_entire_buffer_binding(),
             &dn_img.texture_view,
-            &dn_ub2,
+            &dn_ub3,
         )),
     );
 
@@ -820,6 +892,7 @@ fn prepare_rt_bind_groups(
         rt_bg,
         dn_bg1,
         dn_bg2,
+        dn_bg3,
         up_bg,
     });
 }
@@ -844,21 +917,30 @@ fn rt_und_upscale_ausfuehren(
     let Some(bgs) = bind_groups else {
         return;
     };
-    let (Some(rt_pipe), Some(dn1_pipe), Some(dn2_pipe), Some(tsr_pipe), Some(tm_pipe)) = (
+    let (
+        Some(rt_pipe),
+        Some(dn1_pipe),
+        Some(dn2_pipe),
+        Some(dn3_pipe),
+        Some(tsr_pipe),
+        Some(tm_pipe),
+    ) = (
         pipeline_cache.get_compute_pipeline(pipelines.rt_pipeline),
         pipeline_cache.get_compute_pipeline(pipelines.dn_pass1_pipeline),
         pipeline_cache.get_compute_pipeline(pipelines.dn_pass2_pipeline),
+        pipeline_cache.get_compute_pipeline(pipelines.dn_pass3_pipeline),
         pipeline_cache.get_compute_pipeline(pipelines.tsr_pipeline),
         pipeline_cache.get_compute_pipeline(pipelines.tonemap_pipeline),
-    ) else {
+    )
+    else {
         return;
     };
 
-    // 1. Echtzeit-RT/PT + 2-Pass Edge-Aware GPU Denoiser direkt auf der Queue ausfuehren,
-    // damit der native DX12-Upscaler (FSR/XeSS) entrauschte HDR-Eingaben erhaelt.
+    // 1. Echtzeit-RT/PT (Radiance Cache + Demodulation) + 3-Pass Neural KPCN Denoiser
+    //    direkt auf der Queue, damit FSR/XeSS gestochen scharfe, noise-freie HDR-Frames sehen.
     {
         let mut rt_enc = render_device.create_command_encoder(&CommandEncoderDescriptor {
-            label: Some("RealtimeRTAndDenoiseEncoder"),
+            label: Some("RealtimeRTAndNeuralDenoiseEncoder"),
         });
         let wg_x = status.render_w.div_ceil(WORKGROUP);
         let wg_y = status.render_h.div_ceil(WORKGROUP);
@@ -887,6 +969,15 @@ fn rt_und_upscale_ausfuehren(
             });
             pass.set_bind_group(0, &bgs.dn_bg2, &[]);
             pass.set_pipeline(dn2_pipe);
+            pass.dispatch_workgroups(wg_x, wg_y, 1);
+        }
+        {
+            let mut pass = rt_enc.begin_compute_pass(&ComputePassDescriptor {
+                label: Some("DenoisePass3RemodCAS"),
+                ..default()
+            });
+            pass.set_bind_group(0, &bgs.dn_bg3, &[]);
+            pass.set_pipeline(dn3_pipe);
             pass.dispatch_workgroups(wg_x, wg_y, 1);
         }
         render_queue.submit([rt_enc.finish()]);
