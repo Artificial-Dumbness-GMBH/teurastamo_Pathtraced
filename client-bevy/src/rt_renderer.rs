@@ -23,6 +23,7 @@ use bevy::{
 };
 
 use crate::{
+    bvh::baue_bvh,
     figuren::{rt_proxy_zu_szene_boxen, RtFigurProxy},
     fotomodus::FotomodusStatus,
     native_upscaler::{NativeDispatchInfo, NativeUpscalerBridge, QualitaetsStufe, UpscalerModus},
@@ -148,6 +149,7 @@ pub struct RtStatus {
     pub denoise_history: Option<Handle<ShaderBuffer>>,
     pub tsr_history: Option<Handle<ShaderBuffer>>,
     pub box_buf: Option<Handle<ShaderBuffer>>,
+    pub bvh_buf: Option<Handle<ShaderBuffer>>,
     pub backend_info: Arc<Mutex<String>>,
 }
 
@@ -185,6 +187,7 @@ impl Default for RtStatus {
             denoise_history: None,
             tsr_history: None,
             box_buf: None,
+            bvh_buf: None,
             backend_info: Arc::new(Mutex::new("Bereit".to_owned())),
         }
     }
@@ -337,6 +340,7 @@ fn rt_aufbauen(
         (DISPLAY_W * DISPLAY_H) as usize
     ]));
     let box_buf = buffers.add(ShaderBuffer::from(vec![[0.0_f32; 4]; 3]));
+    let bvh_buf = buffers.add(ShaderBuffer::from(vec![[0.0_f32; 4]; 2]));
 
     status.color_hdr = Some(color_hdr);
     status.normal_tex = Some(normal_tex);
@@ -352,6 +356,7 @@ fn rt_aufbauen(
     status.denoise_history = Some(denoise_history);
     status.tsr_history = Some(tsr_history);
     status.box_buf = Some(box_buf);
+    status.bvh_buf = Some(bvh_buf);
 
     commands
         .spawn((
@@ -445,6 +450,8 @@ fn rt_frame_vorbereiten(
     mut letzter_zustand_ver: Local<u64>,
     mut geaendert: Local<bool>,
     mut static_cache: Local<Vec<SzeneBox>>,
+    mut static_count_cache: Local<u32>,
+    mut bvh_node_count_cache: Local<u32>,
 ) {
     if !status.aktiv() {
         *prev_view_proj = None;
@@ -460,11 +467,21 @@ fn rt_frame_vorbereiten(
         _ => (std::f32::consts::FRAC_PI_4, 0.1, 360.0),
     };
 
-    // Statische Szene + Lagerboxen cachen, dynamische Figuren/Tiere/Autos jeden Frame anhaengen!
+    // Statische Szene + BVH einmalig (bzw. bei Stationsaenderung) bauen, dynamische Proxies anhaengen!
     if !*geaendert || *letzter_zustand_ver != netz.zustand_version {
-        *static_cache = sammel_szene_boxen(netz.letzter_zustand.as_ref());
+        let mut stat = sammel_szene_boxen(netz.letzter_zustand.as_ref());
+        let bvh = baue_bvh(&mut stat);
+        *static_count_cache = stat.len() as u32;
+        *bvh_node_count_cache = bvh.node_count;
+        *static_cache = stat;
         *letzter_zustand_ver = netz.zustand_version;
         *geaendert = true;
+
+        if let Some(h_bvh) = &status.bvh_buf {
+            if let Some(mut buf) = buffers.get_mut(h_bvh) {
+                *buf = ShaderBuffer::from(bvh.nodes);
+            }
+        }
     }
     let mut boxen = static_cache.clone();
     boxen.reserve(96);
@@ -472,7 +489,7 @@ fn rt_frame_vorbereiten(
         rt_proxy_zu_szene_boxen(gtf, proxy, &mut boxen);
     }
     let packed = verpacke_boxen(&boxen);
-    status.params.counts.x = boxen.len() as u32;
+    let total_boxes = boxen.len() as u32;
     if let Some(h_box) = &status.box_buf {
         if let Some(mut buf) = buffers.get_mut(h_box) {
             *buf = ShaderBuffer::from(packed);
@@ -540,7 +557,7 @@ fn rt_frame_vorbereiten(
         prev_view_proj: prev_vp,
         jitter_and_planes: Vec4::new(jx, jy, near_z, far_z),
         dims: UVec4::new(rw, rh, status.frame_idx, mode_u32),
-        counts: UVec4::new(status.params.counts.x, reset_u32, DISPLAY_W, DISPLAY_H),
+        counts: UVec4::new(total_boxes, reset_u32, *static_count_cache, *bvh_node_count_cache),
     };
 
     status.upscale_params = UpscaleParamsGpu {
@@ -614,6 +631,7 @@ fn init_rt_pipelines(
                 texture_storage_2d(TextureFormat::Rgba16Float, StorageTextureAccess::WriteOnly),
                 texture_storage_2d(TextureFormat::Rgba16Float, StorageTextureAccess::WriteOnly),
                 storage_buffer::<Vec<[f32; 4]>>(false),
+                storage_buffer_read_only::<Vec<[f32; 4]>>(false),
             ),
         ),
     );
@@ -744,6 +762,7 @@ fn prepare_rt_bind_groups(
         Some(dhist_h),
         Some(tsr_h),
         Some(box_h),
+        Some(bvh_h),
     ) = (
         &status.color_hdr,
         &status.normal_tex,
@@ -759,6 +778,7 @@ fn prepare_rt_bind_groups(
         &status.denoise_history,
         &status.tsr_history,
         &status.box_buf,
+        &status.bvh_buf,
     )
     else {
         return;
@@ -779,6 +799,7 @@ fn prepare_rt_bind_groups(
         Some(dhist_buf),
         Some(tsr_buf),
         Some(box_buf),
+        Some(bvh_buf),
     ) = (
         gpu_images.get(c_h),
         gpu_images.get(norm_h),
@@ -794,6 +815,7 @@ fn prepare_rt_bind_groups(
         gpu_buffers.get(dhist_h),
         gpu_buffers.get(tsr_h),
         gpu_buffers.get(box_h),
+        gpu_buffers.get(bvh_h),
     )
     else {
         return;
@@ -827,6 +849,7 @@ fn prepare_rt_bind_groups(
             &norm_img.texture_view,
             &alb_img.texture_view,
             rc_buf.buffer.as_entire_buffer_binding(),
+            bvh_buf.buffer.as_entire_buffer_binding(),
         )),
     );
 

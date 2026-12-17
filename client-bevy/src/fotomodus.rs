@@ -29,6 +29,7 @@ use bevy::{
 };
 
 use crate::{
+    bvh::baue_bvh,
     figuren::{rt_proxy_zu_szene_boxen, RtFigurProxy},
     net::NetzClient,
     shader::TagNachtZustand,
@@ -100,6 +101,7 @@ pub struct FotomodusStatus {
     pub bild: Option<Handle<Image>>,
     pub accum_buf: Option<Handle<ShaderBuffer>>,
     pub box_buf: Option<Handle<ShaderBuffer>>,
+    pub bvh_buf: Option<Handle<ShaderBuffer>>,
     pub params: PathTracerParamsGpu,
 }
 
@@ -114,6 +116,7 @@ impl Default for FotomodusStatus {
             bild: None,
             accum_buf: None,
             box_buf: None,
+            bvh_buf: None,
             params: PathTracerParamsGpu::default(),
         }
     }
@@ -170,10 +173,12 @@ fn fotomodus_aufbauen(
     let pixel_count = (FOTO_BREITE * FOTO_HOEHE) as usize;
     let accum_buf = buffers.add(ShaderBuffer::from(vec![[0.0_f32; 4]; pixel_count]));
     let box_buf = buffers.add(ShaderBuffer::from(vec![[0.0_f32; 4]; 3]));
+    let bvh_buf = buffers.add(ShaderBuffer::from(vec![[0.0_f32; 4]; 2]));
 
     status.bild = Some(bild_handle.clone());
     status.accum_buf = Some(accum_buf);
     status.box_buf = Some(box_buf);
+    status.bvh_buf = Some(bvh_buf);
 
     commands
         .spawn((
@@ -253,6 +258,8 @@ fn fotomodus_steuern(
         let up = (cam_tf.rotation * Vec3::Y).normalize();
 
         let mut szene_boxen = sammel_szene_boxen(netz.letzter_zustand.as_ref());
+        let bvh = baue_bvh(&mut szene_boxen);
+        let static_count = szene_boxen.len() as u32;
         for (gtf, proxy) in &proxies {
             rt_proxy_zu_szene_boxen(gtf, proxy, &mut szene_boxen);
         }
@@ -262,6 +269,11 @@ fn fotomodus_steuern(
         if let Some(box_handle) = &status.box_buf {
             if let Some(mut buf) = buffers.get_mut(box_handle) {
                 *buf = ShaderBuffer::from(gpu_boxen);
+            }
+        }
+        if let Some(bvh_handle) = &status.bvh_buf {
+            if let Some(mut buf) = buffers.get_mut(bvh_handle) {
+                *buf = ShaderBuffer::from(bvh.nodes);
             }
         }
 
@@ -278,7 +290,7 @@ fn fotomodus_steuern(
             sky_top: Vec4::new(sky_top.red, sky_top.green, sky_top.blue, 1.0),
             sky_horizon: Vec4::new(sky_horizon.red, sky_horizon.green, sky_horizon.blue, 1.0),
             dims: UVec4::new(FOTO_BREITE, FOTO_HOEHE, 0, SAMPLES_PRO_FRAME),
-            counts: UVec4::new(box_count, ZIEL_SAMPLES, 0, 0),
+            counts: UVec4::new(box_count, ZIEL_SAMPLES, static_count, bvh.node_count),
         };
         status.gpu_samples.store(0, Ordering::Relaxed);
         status.sitzung_id = status.sitzung_id.wrapping_add(1);
@@ -401,6 +413,7 @@ fn init_pathtracer_pipeline(
                 storage_buffer::<Vec<[f32; 4]>>(false),
                 uniform_buffer::<PathTracerParamsGpu>(false),
                 storage_buffer_read_only::<Vec<[f32; 4]>>(false),
+                storage_buffer_read_only::<Vec<[f32; 4]>>(false),
             ),
         ),
     );
@@ -462,16 +475,17 @@ fn prepare_pathtracer_bind_group(
     let Some(status) = status else {
         return;
     };
-    let (Some(bild_h), Some(accum_h), Some(box_h)) =
-        (&status.bild, &status.accum_buf, &status.box_buf)
+    let (Some(bild_h), Some(accum_h), Some(box_h), Some(bvh_h)) =
+        (&status.bild, &status.accum_buf, &status.box_buf, &status.bvh_buf)
     else {
         return;
     };
 
-    let (Some(gpu_img), Some(gpu_accum), Some(gpu_boxes)) = (
+    let (Some(gpu_img), Some(gpu_accum), Some(gpu_boxes), Some(gpu_bvh)) = (
         gpu_images.get(bild_h),
         gpu_buffers.get(accum_h),
         gpu_buffers.get(box_h),
+        gpu_buffers.get(bvh_h),
     ) else {
         return;
     };
@@ -491,6 +505,7 @@ fn prepare_pathtracer_bind_group(
             gpu_accum.buffer.as_entire_buffer_binding(),
             &uniform_buf,
             gpu_boxes.buffer.as_entire_buffer_binding(),
+            gpu_bvh.buffer.as_entire_buffer_binding(),
         )),
     );
     commands.insert_resource(PathtracerBindGroup(bind_group));

@@ -3,7 +3,7 @@ use bevy::prelude::*;
 use crate::{
     animationen::{
         AutobahnFahrzeug, KapustochkaKohl, NpcAtmen, NpcGlied, NpcKopf, PatrickKapustochka,
-        PatrickLicht, PflegerPatrouille, SchlagbaresTier,
+        PatrickLicht, PflegerPatrouille, PhysikProp, SchlagbaresTier,
     },
     szene::SzeneBox,
     texturen::PbrMaterialBibliothek,
@@ -205,8 +205,14 @@ pub struct TierTeileMeshes {
     pub kugel: Handle<Mesh>,
     pub quader: Handle<Mesh>,
     pub auge_mat: Handle<StandardMaterial>,
+    pub augen_glanz_mat: Handle<StandardMaterial>,
     pub schnauze_rosa_mat: Handle<StandardMaterial>,
     pub halsband_mat: Handle<StandardMaterial>,
+    pub leder_mat: Handle<StandardMaterial>,
+    pub gold_mat: Handle<StandardMaterial>,
+    pub rot_kreuz_mat: Handle<StandardMaterial>,
+    pub creme_mat: Handle<StandardMaterial>,
+    pub kohl_blatt_mat: Handle<StandardMaterial>,
 }
 
 impl TierTeileMeshes {
@@ -225,6 +231,12 @@ impl TierTeileMeshes {
                 reflectance: 0.90,
                 ..default()
             }),
+            augen_glanz_mat: materialien.add(StandardMaterial {
+                base_color: Color::srgb_u8(252, 252, 255),
+                emissive: LinearRgba::rgb(0.35, 0.35, 0.40),
+                perceptual_roughness: 0.05,
+                ..default()
+            }),
             schnauze_rosa_mat: materialien.add(StandardMaterial {
                 base_color: Color::srgb_u8(228, 148, 144),
                 perceptual_roughness: 0.55,
@@ -233,6 +245,32 @@ impl TierTeileMeshes {
             halsband_mat: materialien.add(StandardMaterial {
                 base_color: Color::srgb_u8(232, 118, 42),
                 perceptual_roughness: 0.45,
+                ..default()
+            }),
+            leder_mat: materialien.add(StandardMaterial {
+                base_color: Color::srgb_u8(48, 36, 30),
+                perceptual_roughness: 0.55,
+                ..default()
+            }),
+            gold_mat: materialien.add(StandardMaterial {
+                base_color: Color::srgb_u8(232, 186, 62),
+                metallic: 0.85,
+                perceptual_roughness: 0.25,
+                ..default()
+            }),
+            rot_kreuz_mat: materialien.add(StandardMaterial {
+                base_color: Color::srgb_u8(212, 42, 42),
+                perceptual_roughness: 0.45,
+                ..default()
+            }),
+            creme_mat: materialien.add(StandardMaterial {
+                base_color: Color::srgb_u8(246, 236, 218),
+                perceptual_roughness: 0.78,
+                ..default()
+            }),
+            kohl_blatt_mat: materialien.add(StandardMaterial {
+                base_color: Color::srgb_u8(102, 186, 76),
+                perceptual_roughness: 0.48,
                 ..default()
             }),
         }
@@ -258,21 +296,33 @@ pub fn spawne_tier_anatomie(
                     .with_rotation(Quat::from_rotation_x(std::f32::consts::FRAC_PI_2))
                     .with_scale(Vec3::new(0.46, 0.52, 0.46)),
             ));
-            // 4 Beine
+            // 4 Beine + dunkle Pfoten
             for (lx, lz) in [(-0.14, 0.25), (0.14, 0.25), (-0.14, -0.25), (0.14, -0.25)] {
                 parent.spawn((
                     Mesh3d(teile.zylinder.clone()),
                     MeshMaterial3d(tier_mat.clone()),
                     Transform::from_xyz(lx, 0.16, lz).with_scale(Vec3::new(0.12, 0.32, 0.12)),
                 ));
+                parent.spawn((
+                    Mesh3d(teile.kugel.clone()),
+                    MeshMaterial3d(teile.leder_mat.clone()),
+                    Transform::from_xyz(lx, 0.03, lz + 0.02).with_scale(Vec3::new(0.13, 0.07, 0.15)),
+                ));
             }
-            // Halsband + Kopf + Schnauze + Nase
+            // Halsband + goldene Hundemarke + Kopf + Schnauze + Nase
             parent.spawn((
                 Mesh3d(teile.zylinder.clone()),
                 MeshMaterial3d(teile.halsband_mat.clone()),
                 Transform::from_xyz(0.0, 0.64, 0.28)
                     .with_rotation(Quat::from_rotation_x(0.45))
                     .with_scale(Vec3::new(0.30, 0.08, 0.30)),
+            ));
+            parent.spawn((
+                Mesh3d(teile.zylinder.clone()),
+                MeshMaterial3d(teile.gold_mat.clone()),
+                Transform::from_xyz(0.0, 0.57, 0.42)
+                    .with_rotation(Quat::from_rotation_x(std::f32::consts::FRAC_PI_2))
+                    .with_scale(Vec3::new(0.07, 0.02, 0.07)),
             ));
             parent.spawn((
                 Mesh3d(teile.kugel.clone()),
@@ -298,9 +348,21 @@ pub fn spawne_tier_anatomie(
                         .with_scale(Vec3::new(0.09, 0.18, 0.06)),
                 ));
                 parent.spawn((
+                    Mesh3d(teile.quader.clone()),
+                    MeshMaterial3d(teile.schnauze_rosa_mat.clone()),
+                    Transform::from_xyz(sx * 0.96, 0.99, 0.36)
+                        .with_rotation(Quat::from_rotation_z(-sx.signum() * 0.20))
+                        .with_scale(Vec3::new(0.05, 0.12, 0.025)),
+                ));
+                parent.spawn((
                     Mesh3d(teile.kugel.clone()),
                     MeshMaterial3d(teile.auge_mat.clone()),
                     Transform::from_xyz(sx * 0.7, 0.85, 0.53).with_scale(Vec3::splat(0.06)),
+                ));
+                parent.spawn((
+                    Mesh3d(teile.kugel.clone()),
+                    MeshMaterial3d(teile.augen_glanz_mat.clone()),
+                    Transform::from_xyz(sx * 0.66, 0.865, 0.556).with_scale(Vec3::splat(0.018)),
                 ));
             }
             spawne_schwanz(
@@ -327,7 +389,18 @@ pub fn spawne_tier_anatomie(
                     MeshMaterial3d(tier_mat.clone()),
                     Transform::from_xyz(lx, 0.12, lz).with_scale(Vec3::new(0.08, 0.24, 0.08)),
                 ));
+                parent.spawn((
+                    Mesh3d(teile.kugel.clone()),
+                    MeshMaterial3d(teile.creme_mat.clone()),
+                    Transform::from_xyz(lx, 0.025, lz + 0.015).with_scale(Vec3::new(0.09, 0.05, 0.11)),
+                ));
             }
+            // Katzengloeckchen + Kopf + Schnurrhaare + Augen-Glanz
+            parent.spawn((
+                Mesh3d(teile.kugel.clone()),
+                MeshMaterial3d(teile.gold_mat.clone()),
+                Transform::from_xyz(0.0, 0.42, 0.34).with_scale(Vec3::splat(0.055)),
+            ));
             parent.spawn((
                 Mesh3d(teile.kugel.clone()),
                 MeshMaterial3d(tier_mat.clone()),
@@ -347,10 +420,31 @@ pub fn spawne_tier_anatomie(
                         .with_scale(Vec3::new(0.07, 0.13, 0.04)),
                 ));
                 parent.spawn((
+                    Mesh3d(teile.quader.clone()),
+                    MeshMaterial3d(teile.schnauze_rosa_mat.clone()),
+                    Transform::from_xyz(sx * 0.96, 0.68, 0.305)
+                        .with_rotation(Quat::from_rotation_z(-sx.signum() * 0.15))
+                        .with_scale(Vec3::new(0.04, 0.08, 0.02)),
+                ));
+                parent.spawn((
                     Mesh3d(teile.kugel.clone()),
                     MeshMaterial3d(teile.auge_mat.clone()),
                     Transform::from_xyz(sx * 0.72, 0.57, 0.42).with_scale(Vec3::splat(0.05)),
                 ));
+                parent.spawn((
+                    Mesh3d(teile.kugel.clone()),
+                    MeshMaterial3d(teile.augen_glanz_mat.clone()),
+                    Transform::from_xyz(sx * 0.68, 0.585, 0.44).with_scale(Vec3::splat(0.015)),
+                ));
+                for wy in [-0.012_f32, 0.012] {
+                    parent.spawn((
+                        Mesh3d(teile.quader.clone()),
+                        MeshMaterial3d(teile.creme_mat.clone()),
+                        Transform::from_xyz(sx * 1.45, 0.50 + wy, 0.42)
+                            .with_rotation(Quat::from_rotation_z(wy * 4.0))
+                            .with_scale(Vec3::new(0.14, 0.008, 0.008)),
+                    ));
+                }
             }
             spawne_schwanz(
                 parent,
@@ -375,6 +469,11 @@ pub fn spawne_tier_anatomie(
                     Mesh3d(teile.zylinder.clone()),
                     MeshMaterial3d(tier_mat.clone()),
                     Transform::from_xyz(lx, 0.14, lz).with_scale(Vec3::new(0.13, 0.28, 0.13)),
+                ));
+                parent.spawn((
+                    Mesh3d(teile.zylinder.clone()),
+                    MeshMaterial3d(teile.leder_mat.clone()),
+                    Transform::from_xyz(lx, 0.03, lz).with_scale(Vec3::new(0.14, 0.06, 0.14)),
                 ));
             }
             parent.spawn((
@@ -402,6 +501,17 @@ pub fn spawne_tier_anatomie(
                     MeshMaterial3d(teile.auge_mat.clone()),
                     Transform::from_xyz(sx * 0.72, 0.62, 0.58).with_scale(Vec3::splat(0.055)),
                 ));
+                parent.spawn((
+                    Mesh3d(teile.kugel.clone()),
+                    MeshMaterial3d(teile.augen_glanz_mat.clone()),
+                    Transform::from_xyz(sx * 0.68, 0.635, 0.602).with_scale(Vec3::splat(0.016)),
+                ));
+                // Nasenloecher auf Steckdosenschnauze
+                parent.spawn((
+                    Mesh3d(teile.kugel.clone()),
+                    MeshMaterial3d(teile.leder_mat.clone()),
+                    Transform::from_xyz(sx * 0.24, 0.52, 0.70).with_scale(Vec3::splat(0.026)),
+                ));
             }
             spawne_schwanz(
                 parent,
@@ -413,12 +523,23 @@ pub fn spawne_tier_anatomie(
             );
         }
         TierArt::Schaf => {
-            // Wolliges Schaf (bauschiger Koerper + schmaler Kopf)
+            // Wolliges Schaf (bauschiger Koerper + zusaetzliche Woll-Baeusche + schmaler Kopf)
             parent.spawn((
                 Mesh3d(teile.kugel.clone()),
                 MeshMaterial3d(tier_mat.clone()),
                 Transform::from_xyz(0.0, 0.52, 0.0).with_scale(Vec3::new(0.62, 0.54, 0.86)),
             ));
+            for (wx, wy, wz, ws) in [
+                (-0.18, 0.66, 0.08, 0.34),
+                (0.18, 0.66, -0.08, 0.32),
+                (0.0, 0.56, -0.34, 0.36),
+            ] {
+                parent.spawn((
+                    Mesh3d(teile.kugel.clone()),
+                    MeshMaterial3d(tier_mat.clone()),
+                    Transform::from_xyz(wx, wy, wz).with_scale(Vec3::splat(ws)),
+                ));
+            }
             for (lx, lz) in [(-0.16, 0.24), (0.16, 0.24), (-0.16, -0.24), (0.16, -0.24)] {
                 parent.spawn((
                     Mesh3d(teile.zylinder.clone()),
@@ -443,6 +564,11 @@ pub fn spawne_tier_anatomie(
                     Transform::from_xyz(sx, 0.70, 0.42)
                         .with_rotation(Quat::from_rotation_z(-sx.signum() * 0.55))
                         .with_scale(Vec3::new(0.06, 0.14, 0.05)),
+                ));
+                parent.spawn((
+                    Mesh3d(teile.kugel.clone()),
+                    MeshMaterial3d(teile.augen_glanz_mat.clone()),
+                    Transform::from_xyz(sx * 0.55, 0.72, 0.59).with_scale(Vec3::splat(0.022)),
                 ));
             }
         }
@@ -481,15 +607,35 @@ pub fn spawne_tier_anatomie(
                         .with_scale(Vec3::new(0.06, 0.18, 0.04)),
                 ));
                 parent.spawn((
+                    Mesh3d(teile.kapsel.clone()),
+                    MeshMaterial3d(teile.schnauze_rosa_mat.clone()),
+                    Transform::from_xyz(sx, 0.60, 0.195)
+                        .with_rotation(Quat::from_rotation_z(-sx.signum() * 0.12))
+                        .with_scale(Vec3::new(0.03, 0.13, 0.02)),
+                ));
+                parent.spawn((
                     Mesh3d(teile.kugel.clone()),
                     MeshMaterial3d(teile.auge_mat.clone()),
                     Transform::from_xyz(sx * 1.1, 0.41, 0.30).with_scale(Vec3::splat(0.04)),
                 ));
+                parent.spawn((
+                    Mesh3d(teile.kugel.clone()),
+                    MeshMaterial3d(teile.augen_glanz_mat.clone()),
+                    Transform::from_xyz(sx * 1.02, 0.42, 0.318).with_scale(Vec3::splat(0.013)),
+                ));
+                for wy in [-0.01_f32, 0.01] {
+                    parent.spawn((
+                        Mesh3d(teile.quader.clone()),
+                        MeshMaterial3d(teile.creme_mat.clone()),
+                        Transform::from_xyz(sx * 1.5, 0.36 + wy, 0.31)
+                            .with_scale(Vec3::new(0.11, 0.007, 0.007)),
+                    ));
+                }
             }
             parent.spawn((
                 Mesh3d(teile.kugel.clone()),
-                MeshMaterial3d(tier_mat.clone()),
-                Transform::from_xyz(0.0, 0.24, -0.23).with_scale(Vec3::splat(0.11)),
+                MeshMaterial3d(teile.creme_mat.clone()),
+                Transform::from_xyz(0.0, 0.24, -0.23).with_scale(Vec3::splat(0.12)),
             ));
         }
     }
@@ -682,16 +828,79 @@ fn spawne_mensch(
             }
         }
 
-        // Oberkoerper / Kittel / Schuerze
+        // Oberkoerper / Kittel / Schuerze + Guertel + Kragen + Rollen-Accessoires
         p.spawn((
             Mesh3d(teile.kapsel.clone()),
             MeshMaterial3d(oberteil_mat.clone()),
             Transform::from_xyz(0.0, hueft_y + 0.30, 0.0).with_scale(Vec3::new(0.42, 0.56, 0.24)),
         ));
+        // Guertel & goldene Schnalle + Hemdkragen
+        p.spawn((
+            Mesh3d(teile.zylinder.clone()),
+            MeshMaterial3d(teile.leder_mat.clone()),
+            Transform::from_xyz(0.0, hueft_y + 0.05, 0.0).with_scale(Vec3::new(0.39, 0.06, 0.23)),
+        ));
+        p.spawn((
+            Mesh3d(teile.quader.clone()),
+            MeshMaterial3d(teile.gold_mat.clone()),
+            Transform::from_xyz(0.0, hueft_y + 0.05, 0.12).with_scale(Vec3::new(0.07, 0.055, 0.02)),
+        ));
+        p.spawn((
+            Mesh3d(teile.zylinder.clone()),
+            MeshMaterial3d(oberteil_mat.clone()),
+            Transform::from_xyz(0.0, hueft_y + 0.56, 0.0).with_scale(Vec3::new(0.20, 0.05, 0.16)),
+        ));
 
-        // Arme + Haende
+        if name.contains("Tieraerztin") {
+            // Rotes Medizin-Kreuz auf Brusttasche + Stethoskop-Kragen
+            p.spawn((
+                Mesh3d(teile.quader.clone()),
+                MeshMaterial3d(teile.rot_kreuz_mat.clone()),
+                Transform::from_xyz(-0.10, hueft_y + 0.42, 0.125).with_scale(Vec3::new(0.08, 0.025, 0.015)),
+            ));
+            p.spawn((
+                Mesh3d(teile.quader.clone()),
+                MeshMaterial3d(teile.rot_kreuz_mat.clone()),
+                Transform::from_xyz(-0.10, hueft_y + 0.42, 0.125).with_scale(Vec3::new(0.025, 0.08, 0.015)),
+            ));
+            p.spawn((
+                Mesh3d(teile.kapsel.clone()),
+                MeshMaterial3d(teile.leder_mat.clone()),
+                Transform::from_xyz(0.0, hueft_y + 0.52, 0.10)
+                    .with_rotation(Quat::from_rotation_z(std::f32::consts::FRAC_PI_2))
+                    .with_scale(Vec3::new(0.03, 0.16, 0.03)),
+            ));
+        } else if name.contains("Empfang") {
+            p.spawn((
+                Mesh3d(teile.quader.clone()),
+                MeshMaterial3d(teile.gold_mat.clone()),
+                Transform::from_xyz(0.10, hueft_y + 0.42, 0.125).with_scale(Vec3::new(0.09, 0.04, 0.015)),
+            ));
+        } else if name.contains("Schlachthaus") {
+            for sx in [-0.11_f32, 0.11] {
+                p.spawn((
+                    Mesh3d(teile.quader.clone()),
+                    MeshMaterial3d(teile.leder_mat.clone()),
+                    Transform::from_xyz(sx, hueft_y + 0.34, 0.115).with_scale(Vec3::new(0.045, 0.44, 0.02)),
+                ));
+                if !sitzt {
+                    p.spawn((
+                        Mesh3d(teile.zylinder.clone()),
+                        MeshMaterial3d(teile.leder_mat.clone()),
+                        Transform::from_xyz(sx, 0.22, 0.0).with_scale(Vec3::new(0.165, 0.36, 0.165)),
+                    ));
+                }
+            }
+        }
+
+        // Schulterkapseln + Arme + Haende
         for seite in [-1.0_f32, 1.0_f32] {
             let ax = seite * 0.27;
+            p.spawn((
+                Mesh3d(teile.kugel.clone()),
+                MeshMaterial3d(oberteil_mat.clone()),
+                Transform::from_xyz(seite * 0.24, hueft_y + 0.50, 0.0).with_scale(Vec3::splat(0.13)),
+            ));
             p.spawn((
                 NpcGlied {
                     seite: -seite,
@@ -711,7 +920,7 @@ fn spawne_mensch(
             ));
         }
 
-        // Hals (komischer Nacken bleibt!) + animierter Kopf mit Haaren & Augen
+        // Hals (komischer Nacken bleibt!) + animierter Kopf mit Haaren, Ohren, Nase, Mund & Augen
         p.spawn((
             Mesh3d(teile.zylinder.clone()),
             MeshMaterial3d(haut_mat.clone()),
@@ -736,11 +945,41 @@ fn spawne_mensch(
                 MeshMaterial3d(haar_mat.clone()),
                 Transform::from_xyz(0.0, 0.05, -0.03).with_scale(Vec3::new(0.235, 0.21, 0.24)),
             ));
-            for ex in [-0.045, 0.045] {
+            // Nase + Mund
+            k.spawn((
+                Mesh3d(teile.quader.clone()),
+                MeshMaterial3d(haut_mat.clone()),
+                Transform::from_xyz(0.0, -0.01, 0.125).with_scale(Vec3::new(0.026, 0.042, 0.032)),
+            ));
+            k.spawn((
+                Mesh3d(teile.quader.clone()),
+                MeshMaterial3d(teile.leder_mat.clone()),
+                Transform::from_xyz(0.0, -0.06, 0.112).with_scale(Vec3::new(0.055, 0.012, 0.015)),
+            ));
+            for ex in [-0.045_f32, 0.045] {
                 k.spawn((
                     Mesh3d(teile.kugel.clone()),
                     MeshMaterial3d(teile.auge_mat.clone()),
                     Transform::from_xyz(ex, 0.02, 0.105).with_scale(Vec3::splat(0.026)),
+                ));
+                k.spawn((
+                    Mesh3d(teile.quader.clone()),
+                    MeshMaterial3d(haar_mat.clone()),
+                    Transform::from_xyz(ex, 0.046, 0.104).with_scale(Vec3::new(0.038, 0.012, 0.014)),
+                ));
+            }
+            for sx in [-0.118_f32, 0.118] {
+                k.spawn((
+                    Mesh3d(teile.kugel.clone()),
+                    MeshMaterial3d(haut_mat.clone()),
+                    Transform::from_xyz(sx, -0.005, 0.0).with_scale(Vec3::new(0.028, 0.055, 0.036)),
+                ));
+            }
+            if name.contains("Besucher") {
+                k.spawn((
+                    Mesh3d(teile.quader.clone()),
+                    MeshMaterial3d(oberteil_mat.clone()),
+                    Transform::from_xyz(0.0, 0.095, 0.09).with_scale(Vec3::new(0.18, 0.022, 0.11)),
                 ));
             }
         });
@@ -931,6 +1170,22 @@ fn figuren_und_ambiente_spawnen(
                         MeshMaterial3d(mat.clone()),
                         Transform::from_xyz(0.0, 0.36, 0.0).with_scale(Vec3::new(0.38, 0.36, 0.32)),
                     ));
+                    // Weisser Bauchfleck + puscheliger Stummelschwanz + kleines Kohlblatt in der Pfote
+                    p.spawn((
+                        Mesh3d(teile.kapsel.clone()),
+                        MeshMaterial3d(teile.creme_mat.clone()),
+                        Transform::from_xyz(0.0, 0.36, 0.085).with_scale(Vec3::new(0.24, 0.26, 0.18)),
+                    ));
+                    p.spawn((
+                        Mesh3d(teile.kugel.clone()),
+                        MeshMaterial3d(teile.creme_mat.clone()),
+                        Transform::from_xyz(0.0, 0.24, -0.17).with_scale(Vec3::splat(0.13)),
+                    ));
+                    p.spawn((
+                        Mesh3d(teile.kugel.clone()),
+                        MeshMaterial3d(teile.kohl_blatt_mat.clone()),
+                        Transform::from_xyz(0.23, 0.42, 0.14).with_scale(Vec3::new(0.11, 0.13, 0.07)),
+                    ));
                     for (lx, ly, lz) in [
                         (-0.18, 0.42, 0.06),
                         (0.18, 0.42, 0.06),
@@ -953,7 +1208,7 @@ fn figuren_und_ambiente_spawnen(
                         MeshMaterial3d(teile.schnauze_rosa_mat.clone()),
                         Transform::from_xyz(0.0, 0.68, 0.18).with_scale(Vec3::splat(0.055)),
                     ));
-                    for sx in [-0.075, 0.075] {
+                    for sx in [-0.075_f32, 0.075] {
                         p.spawn((
                             Mesh3d(teile.kapsel.clone()),
                             MeshMaterial3d(mat.clone()),
@@ -962,9 +1217,28 @@ fn figuren_und_ambiente_spawnen(
                                 .with_scale(Vec3::new(0.07, 0.24, 0.05)),
                         ));
                         p.spawn((
+                            Mesh3d(teile.kapsel.clone()),
+                            MeshMaterial3d(teile.schnauze_rosa_mat.clone()),
+                            Transform::from_xyz(sx, 0.99, 0.038)
+                                .with_rotation(Quat::from_rotation_z(-sx.signum() * 0.16))
+                                .with_scale(Vec3::new(0.036, 0.17, 0.02)),
+                        ));
+                        p.spawn((
                             Mesh3d(teile.kugel.clone()),
                             MeshMaterial3d(teile.auge_mat.clone()),
                             Transform::from_xyz(sx * 1.1, 0.74, 0.15).with_scale(Vec3::splat(0.05)),
+                        ));
+                        p.spawn((
+                            Mesh3d(teile.kugel.clone()),
+                            MeshMaterial3d(teile.augen_glanz_mat.clone()),
+                            Transform::from_xyz(sx * 1.0, 0.755, 0.172).with_scale(Vec3::splat(0.016)),
+                        ));
+                        p.spawn((
+                            Mesh3d(teile.quader.clone()),
+                            MeshMaterial3d(teile.leder_mat.clone()),
+                            Transform::from_xyz(sx * 1.1, 0.785, 0.152)
+                                .with_rotation(Quat::from_rotation_z(-sx.signum() * 0.22))
+                                .with_scale(Vec3::new(0.055, 0.014, 0.016)),
                         ));
                     }
                 } else {
@@ -1113,6 +1387,127 @@ fn figuren_und_ambiente_spawnen(
         },
         Transform::from_xyz(4.5, 1.9, 13.0),
     ));
+
+    // =========================================================================
+    // Interaktive Physik-Props auf dem Hof (schiebbar, kickbar mit K/Klick & in RT/PT!)
+    // =========================================================================
+    let ball_c = Color::srgb_u8(218, 56, 44);
+    let ball_mat = materialien.add(StandardMaterial {
+        base_color: ball_c,
+        perceptual_roughness: 0.28,
+        reflectance: 0.75,
+        ..default()
+    });
+    let weiss_streifen_mat = teile.creme_mat.clone();
+    commands
+        .spawn((
+            Name::new("Spielball"),
+            PhysikProp {
+                name: "Roter Spielball".to_owned(),
+                vel: Vec3::ZERO,
+                radius: 0.28,
+                restitution: 0.72,
+                roll_faktor: 1.0,
+            },
+            RtFigurProxy {
+                teile: vec![RtProxyBox {
+                    offset: Vec3::ZERO,
+                    half_extents: Vec3::splat(0.24),
+                    farbe: ball_c.to_linear(),
+                    roughness: 0.28,
+                    metallic: 0.0,
+                    emissive: 0.0,
+                }],
+            },
+            Transform::from_xyz(2.0, 0.28, 7.2),
+            Visibility::default(),
+        ))
+        .with_children(|p| {
+            p.spawn((
+                Mesh3d(teile.kugel.clone()),
+                MeshMaterial3d(ball_mat),
+                Transform::from_scale(Vec3::splat(0.56)),
+            ));
+            p.spawn((
+                Mesh3d(teile.zylinder.clone()),
+                MeshMaterial3d(weiss_streifen_mat),
+                Transform::from_scale(Vec3::new(0.57, 0.08, 0.57)),
+            ));
+        });
+
+    let eimer_c = Color::srgb_u8(178, 186, 196);
+    let eimer_mat = materialien.add(StandardMaterial {
+        base_color: eimer_c,
+        metallic: 0.85,
+        perceptual_roughness: 0.30,
+        ..default()
+    });
+    commands
+        .spawn((
+            Name::new("Futter-Eimer"),
+            PhysikProp {
+                name: "Futter-Eimer".to_owned(),
+                vel: Vec3::ZERO,
+                radius: 0.24,
+                restitution: 0.35,
+                roll_faktor: 0.5,
+            },
+            RtFigurProxy {
+                teile: vec![RtProxyBox {
+                    offset: Vec3::ZERO,
+                    half_extents: Vec3::new(0.20, 0.22, 0.20),
+                    farbe: eimer_c.to_linear(),
+                    roughness: 0.30,
+                    metallic: 0.85,
+                    emissive: 0.0,
+                }],
+            },
+            Transform::from_xyz(-4.2, 0.24, 6.2),
+            Visibility::default(),
+        ))
+        .with_children(|p| {
+            p.spawn((
+                Mesh3d(teile.zylinder.clone()),
+                MeshMaterial3d(eimer_mat),
+                Transform::from_scale(Vec3::new(0.38, 0.44, 0.38)),
+            ));
+            p.spawn((
+                Mesh3d(teile.zylinder.clone()),
+                MeshMaterial3d(teile.halsband_mat.clone()),
+                Transform::from_xyz(0.0, 0.16, 0.0).with_scale(Vec3::new(0.41, 0.05, 0.41)),
+            ));
+        });
+
+    commands
+        .spawn((
+            Name::new("Kohl-Ball"),
+            PhysikProp {
+                name: "Kohl-Ball".to_owned(),
+                vel: Vec3::ZERO,
+                radius: 0.25,
+                restitution: 0.55,
+                roll_faktor: 1.0,
+            },
+            RtFigurProxy {
+                teile: vec![RtProxyBox {
+                    offset: Vec3::ZERO,
+                    half_extents: Vec3::splat(0.22),
+                    farbe: kohl_aussen_c.to_linear(),
+                    roughness: 0.48,
+                    metallic: 0.0,
+                    emissive: 0.0,
+                }],
+            },
+            Transform::from_xyz(6.2, 0.25, 11.2),
+            Visibility::default(),
+        ))
+        .with_children(|p| {
+            p.spawn((
+                Mesh3d(teile.kugel.clone()),
+                MeshMaterial3d(teile.kohl_blatt_mat.clone()),
+                Transform::from_scale(Vec3::splat(0.50)),
+            ));
+        });
 
     // =========================================================================
     // 6 Animierte Autobahn-Fahrzeuge im Hintergrund (auch in RT/PT sichtbar!)

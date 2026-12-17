@@ -43,6 +43,16 @@ pub struct KollisionsWelt {
 }
 
 impl KollisionsWelt {
+    /// Gibt die begehbare Bodenhoehe (y in Metern) an Position `(x, z)` zurueck:
+    /// `0.165 m` auf dem Fundament/Boden der Klinik & des Schlachthauses, sonst `0.0 m`.
+    pub fn boden_hoehe(&self, x: f32, z: f32) -> f32 {
+        if x.abs() <= 16.6 && z <= -7.1 && z >= -28.6 {
+            0.165
+        } else {
+            0.0
+        }
+    }
+
     pub fn loese_xz(&self, mut pos: Vec3, radius: f32) -> Vec3 {
         let loese_eine = |p: &mut Vec3, b: &KollisionsAabb| {
             let cx = p.x.clamp(b.min_x, b.max_x);
@@ -303,8 +313,9 @@ fn baue_statische_geometrie(bauer: &mut SzeneBauer) {
         }
         bauer.box_hinzufuegen(Vec3::new(x, 2.96, ZWINGER_Z), Vec3::new(3.8, 0.14, 3.9), holz_dunkel, None);
 
-        // Tuer, Sturz & Seitenfenster
+        // Tuer, Griff, Sturz & Seitenfenster
         bauer.box_hinzufuegen(Vec3::new(x, 1.02, ZWINGER_Z + 1.82), Vec3::new(1.18, 1.80, 0.08), holz, None);
+        bauer.box_hinzufuegen(Vec3::new(x + 0.42, 1.02, ZWINGER_Z + 1.88), Vec3::new(0.14, 0.05, 0.06), stahl, None);
         bauer.box_hinzufuegen(Vec3::new(x, 1.98, ZWINGER_Z + 1.84), Vec3::new(1.42, 0.14, 0.14), holz_dunkel, None);
         bauer.box_hinzufuegen(Vec3::new(x + 1.77, 1.62, ZWINGER_Z), Vec3::new(0.06, 0.82, 1.05), eisen_dunkel, None);
         bauer.box_hinzufuegen(Vec3::new(x + 1.79, 1.18, ZWINGER_Z), Vec3::new(0.12, 0.08, 1.18), pflaster, None);
@@ -409,6 +420,7 @@ fn baue_statische_geometrie(bauer: &mut SzeneBauer) {
     bauer.box_hinzufuegen(Vec3::new(-3.2, 2.75, -18.50), Vec3::new(6.4, 5.20, 0.24), putz_innen, None);
     bauer.box_hinzufuegen(Vec3::new(-7.5, 4.15, -18.50), Vec3::new(2.20, 2.40, 0.24), putz_innen, None);
     bauer.box_hinzufuegen(Vec3::new(-8.62, 1.55, -19.55), Vec3::new(0.08, 2.75, 2.00), weiss_lack, None);
+    bauer.box_hinzufuegen(Vec3::new(-8.52, 1.25, -20.32), Vec3::new(0.06, 0.06, 0.18), stahl, None);
 
     // Flur-Rueckwand Schlachthausraum (z = -18.50, breite Stahltuer 3.4 x 3.2 m bei x = 5.0)
     bauer.box_hinzufuegen(Vec3::new(1.65, 2.75, -18.50), Vec3::new(3.30, 5.20, 0.24), putz_innen, None);
@@ -707,6 +719,25 @@ fn baue_statische_geometrie(bauer: &mut SzeneBauer) {
         for lz in [-52.4_f32, -59.6] {
             bauer.box_hinzufuegen(Vec3::new(sx, 0.08, lz), Vec3::new(4.2, 0.02, 0.18), weiss_lack, None);
         }
+    }
+    // Autobahn-Leitpfosten entlang der Seitenstreifen
+    for pi in -6..=6 {
+        let px = pi as f32 * 20.0;
+        for pz in [-48.2_f32, -63.8] {
+            bauer.box_hinzufuegen(Vec3::new(px, 0.45, pz), Vec3::new(0.14, 0.90, 0.12), weiss_lack, None);
+            bauer.box_hinzufuegen(Vec3::new(px, 0.72, pz), Vec3::new(0.16, 0.18, 0.14), dunkel, None);
+        }
+    }
+    // Verstreute Gebirgs-Felsbrocken im Vorland (z = -72 bis -82)
+    for (fx, fz, fs) in [
+        (-85.0_f32, -74.0, 2.4),
+        (-52.0, -78.0, 3.2),
+        (-22.0, -73.0, 2.1),
+        (14.0, -76.0, 2.8),
+        (46.0, -80.0, 3.6),
+        (78.0, -74.0, 2.6),
+    ] {
+        bauer.box_hinzufuegen(Vec3::new(fx, fs * 0.35, fz), Vec3::new(fs * 1.4, fs * 0.70, fs * 1.1), berg_fels, None);
     }
     // Autobahn-Laternen & Schilderbruecke
     for li in -4..=4 {
@@ -1261,5 +1292,13 @@ mod tests {
         welt_zu.schlachthaus_tuer_zu = true;
         let tuer_mitte = Vec3::new(5.0, 1.65, -18.30);
         assert!((welt_zu.loese_xz(tuer_mitte, 0.36) - tuer_mitte).length() > 0.25);
+    }
+
+    #[test]
+    fn test_boden_hoehe_klinik_und_hof() {
+        let welt = KollisionsWelt::default();
+        assert!((welt.boden_hoehe(0.0, -12.0) - 0.165).abs() < 1e-4);
+        assert!((welt.boden_hoehe(8.0, -23.0) - 0.165).abs() < 1e-4);
+        assert!((welt.boden_hoehe(0.0, 10.0) - 0.0).abs() < 1e-4);
     }
 }

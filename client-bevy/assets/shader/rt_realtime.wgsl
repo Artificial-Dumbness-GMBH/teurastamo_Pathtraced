@@ -9,7 +9,7 @@ struct RtParams {
     prev_view_proj: mat4x4<f32>,
     jitter_and_planes: vec4<f32>, // x = jitter_x, y = jitter_y, z = near_z, w = far_z
     dims: vec4<u32>,            // x = render_w, y = render_h, z = frame_idx, w = mode (1=RT, 2=PT)
-    counts: vec4<u32>,          // x = box_count, y = reset_history, z = display_w, w = display_h
+    counts: vec4<u32>,          // x = total_boxes, y = reset_history, z = static_boxes, w = bvh_nodes
 };
 
 struct GpuBox {
@@ -27,6 +27,7 @@ struct GpuBox {
 @group(0) @binding(6) var out_normal: texture_storage_2d<rgba16float, write>;
 @group(0) @binding(7) var out_albedo: texture_storage_2d<rgba16float, write>;
 @group(0) @binding(8) var<storage, read_write> radiance_cache: array<vec4<f32>>;
+@group(0) @binding(9) var<storage, read> bvh_nodes: array<vec4<f32>>;
 
 const PI: f32 = 3.14159265;
 const INF: f32 = 1e20;
@@ -119,6 +120,34 @@ fn intersect_aabb(ro: vec3<f32>, inv_rd: vec3<f32>, bmin: vec3<f32>, bmax: vec3<
     return vec2<f32>(tmin, tmax);
 }
 
+fn intersect_aabb_dist(ro: vec3<f32>, inv_rd: vec3<f32>, bmin: vec3<f32>, bmax: vec3<f32>, t_max: f32) -> f32 {
+    let span = intersect_aabb(ro, inv_rd, bmin, bmax, t_max);
+    return select(1e30, span.x, span.x <= span.y);
+}
+
+fn test_box_hit(ro: vec3<f32>, rd: vec3<f32>, inv_rd: vec3<f32>, idx: u32, best: ptr<function, HitInfo>) {
+    let b = load_box(idx);
+    let span = intersect_aabb(ro, inv_rd, b.min_p.xyz, b.max_p.xyz, (*best).t);
+    if (span.x <= span.y) {
+        (*best).t = span.x;
+        (*best).box_idx = i32(idx);
+        let p = ro + rd * span.x;
+        let center = 0.5 * (b.min_p.xyz + b.max_p.xyz);
+        let half_ext = max(0.5 * (b.max_p.xyz - b.min_p.xyz), vec3<f32>(1e-4));
+        let rel = (p - center) / half_ext;
+        let ax = abs(rel.x);
+        let ay = abs(rel.y);
+        let az = abs(rel.z);
+        if (ax >= ay && ax >= az) {
+            (*best).normal = vec3<f32>(sign(rel.x), 0.0, 0.0);
+        } else if (ay >= ax && ay >= az) {
+            (*best).normal = vec3<f32>(0.0, sign(rel.y), 0.0);
+        } else {
+            (*best).normal = vec3<f32>(0.0, 0.0, sign(rel.z));
+        }
+    }
+}
+
 fn trace_scene(ro: vec3<f32>, rd: vec3<f32>, max_dist: f32) -> HitInfo {
     var best = HitInfo(max_dist, vec3<f32>(0.0, 1.0, 0.0), -1);
 
@@ -142,27 +171,53 @@ fn trace_scene(ro: vec3<f32>, rd: vec3<f32>, max_dist: f32) -> HitInfo {
     );
     let inv_rd = 1.0 / safe_rd;
 
-    let n_boxes = params.counts.x;
-    for (var i = 0u; i < n_boxes; i = i + 1u) {
-        let b = load_box(i);
-        let span = intersect_aabb(ro, inv_rd, b.min_p.xyz, b.max_p.xyz, best.t);
-        if (span.x <= span.y) {
-            best.t = span.x;
-            best.box_idx = i32(i);
-            let p = ro + rd * span.x;
-            let center = 0.5 * (b.min_p.xyz + b.max_p.xyz);
-            let half_ext = max(0.5 * (b.max_p.xyz - b.min_p.xyz), vec3<f32>(1e-4));
-            let rel = (p - center) / half_ext;
-            let ax = abs(rel.x);
-            let ay = abs(rel.y);
-            let az = abs(rel.z);
-            if (ax >= ay && ax >= az) {
-                best.normal = vec3<f32>(sign(rel.x), 0.0, 0.0);
-            } else if (ay >= ax && ay >= az) {
-                best.normal = vec3<f32>(0.0, sign(rel.y), 0.0);
-            } else {
-                best.normal = vec3<f32>(0.0, 0.0, sign(rel.z));
+    let total_n = params.counts.x;
+    let static_n = min(params.counts.z, total_n);
+    let bvh_n = params.counts.w;
+
+    if (bvh_n > 0u && static_n > 0u) {
+        var stack: array<u32, 28>;
+        var sp = 1u;
+        stack[0] = 0u;
+        while (sp > 0u) {
+            sp = sp - 1u;
+            let n_idx = stack[sp];
+            let n0 = bvh_nodes[n_idx * 2u];
+            let n1 = bvh_nodes[n_idx * 2u + 1u];
+            if (intersect_aabb_dist(ro, inv_rd, n0.xyz, n1.xyz, best.t) >= 1e29) {
+                continue;
             }
+            let first_or_left = bitcast<u32>(n0.w);
+            let count = bitcast<u32>(n1.w);
+            if (count > 0u) {
+                let end_i = min(first_or_left + count, static_n);
+                for (var bi = first_or_left; bi < end_i; bi = bi + 1u) {
+                    test_box_hit(ro, rd, inv_rd, bi, &best);
+                }
+            } else {
+                let l = first_or_left;
+                let r = l + 1u;
+                let l0 = bvh_nodes[l * 2u];
+                let l1 = bvh_nodes[l * 2u + 1u];
+                let r0 = bvh_nodes[r * 2u];
+                let r1 = bvh_nodes[r * 2u + 1u];
+                let tl = intersect_aabb_dist(ro, inv_rd, l0.xyz, l1.xyz, best.t);
+                let tr = intersect_aabb_dist(ro, inv_rd, r0.xyz, r1.xyz, best.t);
+                if (tl < tr) {
+                    if (tr < 1e29 && sp < 28u) { stack[sp] = r; sp = sp + 1u; }
+                    if (tl < 1e29 && sp < 28u) { stack[sp] = l; sp = sp + 1u; }
+                } else {
+                    if (tl < 1e29 && sp < 28u) { stack[sp] = l; sp = sp + 1u; }
+                    if (tr < 1e29 && sp < 28u) { stack[sp] = r; sp = sp + 1u; }
+                }
+            }
+        }
+        for (var i = static_n; i < total_n; i = i + 1u) {
+            test_box_hit(ro, rd, inv_rd, i, &best);
+        }
+    } else {
+        for (var i = 0u; i < total_n; i = i + 1u) {
+            test_box_hit(ro, rd, inv_rd, i, &best);
         }
     }
     return best;
@@ -175,8 +230,51 @@ fn occluded(ro: vec3<f32>, rd: vec3<f32>, max_dist: f32) -> bool {
         select(rd.z, 1e-6, abs(rd.z) < 1e-6),
     );
     let inv_rd = 1.0 / safe_rd;
-    let n_boxes = params.counts.x;
-    for (var i = 0u; i < n_boxes; i = i + 1u) {
+    let total_n = params.counts.x;
+    let static_n = min(params.counts.z, total_n);
+    let bvh_n = params.counts.w;
+
+    if (bvh_n > 0u && static_n > 0u) {
+        var stack: array<u32, 28>;
+        var sp = 1u;
+        stack[0] = 0u;
+        while (sp > 0u) {
+            sp = sp - 1u;
+            let n_idx = stack[sp];
+            let n0 = bvh_nodes[n_idx * 2u];
+            let n1 = bvh_nodes[n_idx * 2u + 1u];
+            if (intersect_aabb_dist(ro, inv_rd, n0.xyz, n1.xyz, max_dist) >= 1e29) {
+                continue;
+            }
+            let first_or_left = bitcast<u32>(n0.w);
+            let count = bitcast<u32>(n1.w);
+            if (count > 0u) {
+                let end_i = min(first_or_left + count, static_n);
+                for (var bi = first_or_left; bi < end_i; bi = bi + 1u) {
+                    let b = load_box(bi);
+                    let span = intersect_aabb(ro, inv_rd, b.min_p.xyz, b.max_p.xyz, max_dist);
+                    if (span.x <= span.y) {
+                        return true;
+                    }
+                }
+            } else {
+                let l = first_or_left;
+                let r = l + 1u;
+                if (sp < 28u) { stack[sp] = r; sp = sp + 1u; }
+                if (sp < 28u) { stack[sp] = l; sp = sp + 1u; }
+            }
+        }
+        for (var i = static_n; i < total_n; i = i + 1u) {
+            let b = load_box(i);
+            let span = intersect_aabb(ro, inv_rd, b.min_p.xyz, b.max_p.xyz, max_dist);
+            if (span.x <= span.y) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    for (var i = 0u; i < total_n; i = i + 1u) {
         let b = load_box(i);
         let span = intersect_aabb(ro, inv_rd, b.min_p.xyz, b.max_p.xyz, max_dist);
         if (span.x <= span.y) {

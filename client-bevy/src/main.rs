@@ -1,5 +1,6 @@
 mod animationen;
 mod audio;
+mod bvh;
 mod figuren;
 mod fotomodus;
 mod grafik_settings;

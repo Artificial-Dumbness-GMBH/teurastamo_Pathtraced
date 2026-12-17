@@ -27,6 +27,11 @@ pub struct SpielerZustand {
     pub geschwindigkeit: Vec3,
     pub vert_vel: f32,
     pub am_boden: bool,
+    pub war_am_boden: bool,
+    pub coyote_timer: f32,
+    pub jump_buffer: f32,
+    pub land_dip: f32,
+    pub strafe_roll: f32,
     pub schritt_zaehler: u32,
     pub drinnen: bool,
 }
@@ -41,6 +46,11 @@ impl Default for SpielerZustand {
             geschwindigkeit: Vec3::ZERO,
             vert_vel: 0.0,
             am_boden: true,
+            war_am_boden: true,
+            coyote_timer: 0.0,
+            jump_buffer: 0.0,
+            land_dip: 0.0,
+            strafe_roll: 0.0,
             schritt_zaehler: 0,
             drinnen: false,
         }
@@ -284,6 +294,18 @@ fn kamera_bewegen(
         spieler.geschwindigkeit = spieler.geschwindigkeit.lerp(ziel_vel, alpha);
         transform.translation += spieler.geschwindigkeit * dt;
 
+        // Subtiles Strafe-Roll (Kopfneigung +-1.2 Grad) fuer direktes Koerpergefuehl
+        let strafe_input = (if tasten.pressed(KeyCode::KeyA) { 1.0_f32 } else { 0.0 })
+            - (if tasten.pressed(KeyCode::KeyD) { 1.0_f32 } else { 0.0 });
+        let ziel_roll = if spieler.flug_modus {
+            strafe_input * 0.012
+        } else {
+            strafe_input * 0.021
+        };
+        spieler.strafe_roll += (ziel_roll - spieler.strafe_roll) * (10.0 * dt).min(1.0);
+        let (yaw, pitch, _) = transform.rotation.to_euler(EulerRot::YXZ);
+        transform.rotation = Quat::from_euler(EulerRot::YXZ, yaw, pitch, spieler.strafe_roll);
+
         // Dynamisches Kamera-FOV fuer Sprint / Ducken
         if let Projection::Perspective(ref mut p) = *proj {
             let ziel_fov = if sprint {
@@ -312,23 +334,51 @@ fn kamera_bewegen(
             // Waende, Zwinger & Moebel blockieren im Laufmodus sauber
             transform.translation = welt.loese_xz(transform.translation, 0.36);
 
+            let boden_y = welt.boden_hoehe(transform.translation.x, transform.translation.z);
             let ziel_augen_y = if ducken { 1.02 } else { 1.65 };
-            let fuss_y = aktueller_fuss_y.get_or_insert(0.0);
+            let fuss_y = aktueller_fuss_y.get_or_insert(boden_y);
 
-            if spieler.am_boden && tasten.just_pressed(KeyCode::KeyJ) {
-                spieler.vert_vel = 6.2;
+            if spieler.am_boden {
+                spieler.coyote_timer = 0.12;
+                // Sanft auf Klinik-Fundament / Stufen aufsteigen
+                *fuss_y += (boden_y - *fuss_y) * (18.0 * dt).min(1.0);
+            } else {
+                spieler.coyote_timer = (spieler.coyote_timer - dt).max(0.0);
+            }
+
+            if tasten.just_pressed(KeyCode::KeyJ) {
+                spieler.jump_buffer = 0.12;
+            } else {
+                spieler.jump_buffer = (spieler.jump_buffer - dt).max(0.0);
+            }
+
+            if spieler.jump_buffer > 0.0 && (spieler.am_boden || spieler.coyote_timer > 0.0) {
+                spieler.vert_vel = 6.4;
+                spieler.am_boden = false;
+                spieler.coyote_timer = 0.0;
+                spieler.jump_buffer = 0.0;
+            }
+
+            if *fuss_y > boden_y + 0.02 {
                 spieler.am_boden = false;
             }
+
             if !spieler.am_boden {
-                spieler.vert_vel -= 18.5 * dt;
+                let impact_vel = spieler.vert_vel;
+                spieler.vert_vel -= 18.8 * dt;
                 *fuss_y += spieler.vert_vel * dt;
-                if *fuss_y <= 0.0 {
-                    *fuss_y = 0.0;
+                if *fuss_y <= boden_y {
+                    *fuss_y = boden_y;
+                    if impact_vel < -2.2 {
+                        spieler.land_dip = ((-impact_vel - 2.0) * 0.014).clamp(0.02, 0.11);
+                    }
                     spieler.vert_vel = 0.0;
                     spieler.am_boden = true;
                     spieler.schritt_zaehler = spieler.schritt_zaehler.wrapping_add(1);
                 }
             }
+            spieler.war_am_boden = spieler.am_boden;
+            spieler.land_dip = (spieler.land_dip - 0.55 * dt).max(0.0);
 
             let speed_xz = Vec2::new(spieler.geschwindigkeit.x, spieler.geschwindigkeit.z).length();
             let mut bob = 0.0;
@@ -342,8 +392,8 @@ fn kamera_bewegen(
                 bob = schritt_phase.sin() * if ducken { 0.016 } else { 0.032 };
             }
 
-            let target_cam_y = *fuss_y + ziel_augen_y + bob;
-            transform.translation.y += (target_cam_y - transform.translation.y) * (14.0 * dt).min(1.0);
+            let target_cam_y = *fuss_y + ziel_augen_y + bob - spieler.land_dip;
+            transform.translation.y += (target_cam_y - transform.translation.y) * (16.0 * dt).min(1.0);
         }
 
         let p = transform.translation;

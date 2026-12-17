@@ -3,7 +3,11 @@ use bevy::{
     window::{CursorGrabMode, CursorOptions, PrimaryWindow},
 };
 
-use crate::{fotomodus::FotomodusStatus, steuerung::SpielKamera};
+use crate::{
+    fotomodus::FotomodusStatus,
+    steuerung::{SpielKamera, SpielerZustand},
+    szene::KollisionsWelt,
+};
 
 #[derive(Component)]
 pub struct PflegerPatrouille {
@@ -98,13 +102,26 @@ pub struct AutobahnFahrzeug {
 }
 
 #[derive(Component)]
+pub struct PhysikProp {
+    pub name: String,
+    pub vel: Vec3,
+    pub radius: f32,
+    pub restitution: f32,
+    pub roll_faktor: f32,
+}
+
+#[derive(Component)]
 pub struct SchlagbaresTier {
     pub name: String,
     pub ist_patrick: bool,
     pub basis_pos: Vec3,
     pub basis_rot: Quat,
     pub treffer_timer: f32,
-    pub rueckstoss_dir: Vec3,
+    pub vel: Vec3,
+    pub ang_vel: f32,
+    pub dreh_winkel: f32,
+    pub squash: f32,
+    pub rueckkehr_start_pos: Vec3,
     pub treffer_anzahl: u32,
 }
 
@@ -116,7 +133,11 @@ impl SchlagbaresTier {
             basis_pos: pos,
             basis_rot: rot,
             treffer_timer: 0.0,
-            rueckstoss_dir: Vec3::NEG_Z,
+            vel: Vec3::ZERO,
+            ang_vel: 0.0,
+            dreh_winkel: 0.0,
+            squash: 0.0,
+            rueckkehr_start_pos: pos,
             treffer_anzahl: 0,
         }
     }
@@ -140,8 +161,12 @@ impl Plugin for AnimationenPlugin {
                 schlachthaus_und_technik,
                 hof_natur_animationen,
                 hintergrund_und_meme_animationen,
-                tier_schlagen_und_reaktion,
-                bonk_sterne_animieren,
+                (
+                    tier_schlagen_und_reaktion,
+                    physik_props_system,
+                    bonk_sterne_animieren,
+                )
+                    .chain(),
             ),
         );
     }
@@ -312,12 +337,16 @@ fn tier_schlagen_und_reaktion(
     tasten: Res<ButtonInput<KeyCode>>,
     maus: Res<ButtonInput<MouseButton>>,
     fotomodus: Res<FotomodusStatus>,
+    welt: Res<KollisionsWelt>,
     cursor: Query<&CursorOptions, With<PrimaryWindow>>,
-    kamera: Query<&Transform, (With<SpielKamera>, Without<SchlagbaresTier>, Without<BonkStern>)>,
+    kamera: Query<&Transform, (With<SpielKamera>, Without<SchlagbaresTier>, Without<BonkStern>, Without<PhysikProp>)>,
     mut feedback: ResMut<SchlagFeedback>,
-    mut tiere_q: Query<(&mut SchlagbaresTier, &mut Transform), (Without<SpielKamera>, Without<BonkStern>)>,
+    mut tiere_q: Query<(&mut SchlagbaresTier, &mut Transform), (Without<SpielKamera>, Without<BonkStern>, Without<PhysikProp>)>,
 ) {
-    let dt = zeit.delta_secs();
+    const FLUG_GESAMT: f32 = 1.90;
+    const RUECKKEHR_ZEIT: f32 = 0.42;
+
+    let dt = zeit.delta_secs().min(0.05);
     let t = zeit.elapsed_secs();
 
     feedback.schwung_timer = (feedback.schwung_timer - dt).max(0.0);
@@ -359,14 +388,17 @@ fn tier_schlagen_und_reaktion(
                 let mut hit_pos = None;
                 if let Some((mut tier, tf)) = tiere_q.iter_mut().nth(hit_idx) {
                     hit_pos = Some(tf.translation + Vec3::Y * 0.55);
-                    tier.treffer_timer = 0.85;
+                    tier.treffer_timer = FLUG_GESAMT;
                     tier.treffer_anzahl += 1;
                     feedback.bonk_zaehler = feedback.bonk_zaehler.wrapping_add(1);
                     let mut dir = Vec3::new(cam_fwd.x, 0.0, cam_fwd.z);
                     if dir.length_squared() < 1e-4 {
                         dir = Vec3::NEG_Z;
                     }
-                    tier.rueckstoss_dir = dir.normalize();
+                    dir = dir.normalize();
+                    tier.vel = dir * 6.8 + Vec3::Y * 5.2;
+                    tier.ang_vel = 11.5;
+                    tier.squash = 0.34;
                     let msg = if tier.ist_patrick {
                         format!(
                             "*BONK!* Patrick Kapustochka tanzt unbeeindruckt weiter! (x{})",
@@ -404,17 +436,97 @@ fn tier_schlagen_und_reaktion(
 
     for (mut tier, mut tf) in &mut tiere_q {
         if tier.treffer_timer > 0.0 {
+            let vorher = tier.treffer_timer;
             tier.treffer_timer = (tier.treffer_timer - dt).max(0.0);
-            let p = 1.0 - (tier.treffer_timer / 0.85);
-            let arc = (p * std::f32::consts::PI).sin();
-            let hop = arc * 1.15;
-            let push = arc * 0.85;
-            let spin = p * std::f32::consts::TAU;
-            tf.translation = tier.basis_pos + tier.rueckstoss_dir * push + Vec3::Y * hop;
-            tf.rotation = tier.basis_rot * Quat::from_rotation_y(spin);
+
+            if tier.treffer_timer > RUECKKEHR_ZEIT {
+                // Echte ballistische Starrkoerper-Physik (Gravitation, Boden- & Wand-Abpraller, Drall)
+                tier.vel.y -= 19.6 * dt;
+                let vor_xz = tf.translation;
+                tf.translation += tier.vel * dt;
+
+                let geloest = welt.loese_xz(tf.translation, 0.42);
+                if (geloest.x - tf.translation.x).abs() > 1e-4 {
+                    tier.vel.x = -tier.vel.x * 0.55;
+                    tf.translation.x = geloest.x;
+                }
+                if (geloest.z - tf.translation.z).abs() > 1e-4 {
+                    tier.vel.z = -tier.vel.z * 0.55;
+                    tf.translation.z = geloest.z;
+                }
+
+                // Nicht ueber das Grundstueck hinausfliegen
+                let min_y = welt
+                    .boden_hoehe(tf.translation.x, tf.translation.z)
+                    .max(tier.basis_pos.y.min(0.165));
+                if tier.basis_pos.y > 0.6 {
+                    // z.B. Katze auf OP-Tisch: zumindest Basis-Tischhoehe grob respektieren
+                    let nahe_basis = Vec2::new(
+                        tf.translation.x - tier.basis_pos.x,
+                        tf.translation.z - tier.basis_pos.z,
+                    )
+                    .length()
+                        < 1.25;
+                    let boden = if nahe_basis { tier.basis_pos.y } else { min_y };
+                    if tf.translation.y < boden {
+                        tf.translation.y = boden;
+                        if tier.vel.y < -1.2 {
+                            tier.vel.y = -tier.vel.y * 0.42;
+                            tier.squash = 0.30;
+                        } else {
+                            tier.vel.y = 0.0;
+                        }
+                        let reib = (1.0 - 5.2 * dt).max(0.0);
+                        tier.vel.x *= reib;
+                        tier.vel.z *= reib;
+                        tier.ang_vel *= (1.0 - 4.0 * dt).max(0.0);
+                    }
+                } else if tf.translation.y < min_y {
+                    tf.translation.y = min_y;
+                    if tier.vel.y < -1.2 {
+                        tier.vel.y = -tier.vel.y * 0.42;
+                        tier.squash = 0.30;
+                    } else {
+                        tier.vel.y = 0.0;
+                    }
+                    let reib = (1.0 - 5.2 * dt).max(0.0);
+                    tier.vel.x *= reib;
+                    tier.vel.z *= reib;
+                    tier.ang_vel *= (1.0 - 4.0 * dt).max(0.0);
+                }
+
+                // Sicherheit gegen Haengenbleiben
+                if tf.translation.x.abs() > 36.0 {
+                    tf.translation.x = vor_xz.x;
+                    tier.vel.x = -tier.vel.x * 0.5;
+                }
+
+                tier.dreh_winkel += tier.ang_vel * dt;
+                tier.squash = (tier.squash - 1.6 * dt).max(0.0);
+                tf.rotation = tier.basis_rot * Quat::from_rotation_y(tier.dreh_winkel);
+                let s = tier.squash;
+                tf.scale = Vec3::new(1.0 + s, (1.0 - s * 0.65).max(0.55), 1.0 + s);
+                tier.rueckkehr_start_pos = tf.translation;
+            } else {
+                // Sanfte Rueckkehr zum Stammplatz
+                if vorher > RUECKKEHR_ZEIT {
+                    tier.rueckkehr_start_pos = tf.translation;
+                }
+                let p = (1.0 - tier.treffer_timer / RUECKKEHR_ZEIT).clamp(0.0, 1.0);
+                let smooth = p * p * (3.0 - 2.0 * p);
+                tf.translation = tier.rueckkehr_start_pos.lerp(tier.basis_pos, smooth);
+                tf.rotation = tf.rotation.slerp(tier.basis_rot, (12.0 * dt).min(1.0));
+                tf.scale = tf.scale.lerp(Vec3::ONE, (14.0 * dt).min(1.0));
+            }
+
             if tier.treffer_timer <= 0.0 {
                 tf.translation = tier.basis_pos;
                 tf.rotation = tier.basis_rot;
+                tf.scale = Vec3::ONE;
+                tier.vel = Vec3::ZERO;
+                tier.ang_vel = 0.0;
+                tier.dreh_winkel = 0.0;
+                tier.squash = 0.0;
             }
         } else if tier.ist_patrick {
             // Ikonischer Patrick-Kapustochka-Tanz (~132 BPM Phonk-Bounce)
@@ -424,6 +536,148 @@ fn tier_schlagen_und_reaktion(
             let bob_x = (t * 6.9).sin() * 0.16;
             tf.translation = tier.basis_pos + Vec3::new(bob_x, bounce, 0.0);
             tf.rotation = tier.basis_rot * Quat::from_euler(EulerRot::YXZ, twist_y, 0.0, sway_z);
+        }
+    }
+}
+
+fn physik_props_system(
+    zeit: Res<Time>,
+    tasten: Res<ButtonInput<KeyCode>>,
+    maus: Res<ButtonInput<MouseButton>>,
+    fotomodus: Res<FotomodusStatus>,
+    welt: Res<KollisionsWelt>,
+    spieler: Res<SpielerZustand>,
+    cursor: Query<&CursorOptions, With<PrimaryWindow>>,
+    kamera: Query<&Transform, (With<SpielKamera>, Without<SchlagbaresTier>, Without<BonkStern>, Without<PhysikProp>)>,
+    mut feedback: ResMut<SchlagFeedback>,
+    mut props_q: Query<(&mut PhysikProp, &mut Transform), (Without<SpielKamera>, Without<SchlagbaresTier>, Without<BonkStern>)>,
+) {
+    let dt = zeit.delta_secs().min(0.05);
+    let gesperrt = cursor
+        .single()
+        .is_ok_and(|c| c.grab_mode == CursorGrabMode::Locked);
+    let kick_gedrueckt = !fotomodus.aktiv
+        && (tasten.just_pressed(KeyCode::KeyK) || (gesperrt && maus.just_pressed(MouseButton::Left)));
+
+    let cam_info = kamera.single().ok().map(|tf| {
+        let pos = tf.translation;
+        let fwd = (tf.rotation * Vec3::NEG_Z).normalize();
+        (pos, fwd)
+    });
+
+    // 1. Spieler-Schieben & Kick-Impuls + Gravitation + Boden-/Wand-Kollision
+    for (mut prop, mut tf) in &mut props_q {
+        if let Some((cam_pos, cam_fwd)) = cam_info {
+            let to_prop = tf.translation - cam_pos;
+            let diff_xz = Vec2::new(to_prop.x, to_prop.z);
+            let dist_xz = diff_xz.length();
+
+            // Direkte Koerper-Kollision / Schieben durch Laufen gegen das Prop
+            let min_dist = prop.radius + 0.52;
+            if dist_xz < min_dist && (cam_pos.y - tf.translation.y).abs() < 2.2 {
+                let dir_xz = if dist_xz > 1e-4 {
+                    diff_xz / dist_xz
+                } else {
+                    Vec2::new(cam_fwd.x, cam_fwd.z).normalize_or_zero()
+                };
+                let push = (min_dist - dist_xz) * 0.65;
+                tf.translation.x += dir_xz.x * push;
+                tf.translation.z += dir_xz.y * push;
+                let spieler_speed = Vec2::new(spieler.geschwindigkeit.x, spieler.geschwindigkeit.z).length();
+                prop.vel.x += dir_xz.x * (2.6 + spieler_speed * 0.85);
+                prop.vel.z += dir_xz.y * (2.6 + spieler_speed * 0.85);
+            }
+
+            // Gezielter Kick mit [K] oder Linksklick
+            if kick_gedrueckt {
+                let proj = to_prop.dot(cam_fwd);
+                if proj > 0.1 && proj <= 4.2 {
+                    let perp = (to_prop - cam_fwd * proj).length();
+                    if perp <= prop.radius + 0.70 {
+                        let kick_xz = Vec3::new(cam_fwd.x, 0.0, cam_fwd.z).normalize_or_zero();
+                        prop.vel += kick_xz * 9.5 + Vec3::Y * 4.4;
+                        feedback.bonk_zaehler = feedback.bonk_zaehler.wrapping_add(1);
+                        feedback.meldung = Some((format!("*KICK!* {} fliegt durch den Hof!", prop.name), 2.0));
+                    }
+                }
+            }
+        }
+
+        // Gravitation & Positionsintegration
+        prop.vel.y -= 19.6 * dt;
+        tf.translation += prop.vel * dt;
+
+        // Wandkollision mit Abprall
+        let geloest = welt.loese_xz(tf.translation, prop.radius);
+        if (geloest.x - tf.translation.x).abs() > 1e-4 {
+            prop.vel.x = -prop.vel.x * prop.restitution;
+            tf.translation.x = geloest.x;
+        }
+        if (geloest.z - tf.translation.z).abs() > 1e-4 {
+            prop.vel.z = -prop.vel.z * prop.restitution;
+            tf.translation.z = geloest.z;
+        }
+
+        // Hof-Grenzen
+        if tf.translation.x < -30.0 || tf.translation.x > 30.0 {
+            tf.translation.x = tf.translation.x.clamp(-30.0, 30.0);
+            prop.vel.x = -prop.vel.x * prop.restitution;
+        }
+        if tf.translation.z < -27.5 || tf.translation.z > 25.0 {
+            tf.translation.z = tf.translation.z.clamp(-27.5, 25.0);
+            prop.vel.z = -prop.vel.z * prop.restitution;
+        }
+
+        // Boden-Kollision + Reibung
+        let min_y = welt.boden_hoehe(tf.translation.x, tf.translation.z) + prop.radius;
+        if tf.translation.y < min_y {
+            tf.translation.y = min_y;
+            if prop.vel.y < -0.9 {
+                prop.vel.y = -prop.vel.y * prop.restitution;
+            } else {
+                prop.vel.y = 0.0;
+            }
+            let reib = (1.0 - 2.4 * dt).max(0.0);
+            prop.vel.x *= reib;
+            prop.vel.z *= reib;
+        } else {
+            // Luftwiderstand
+            let damp = (1.0 - 0.35 * dt).max(0.0);
+            prop.vel.x *= damp;
+            prop.vel.z *= damp;
+        }
+
+        // Realistisches Abrollen proportional zur Geschwindigkeit
+        let v_xz = Vec3::new(prop.vel.x, 0.0, prop.vel.z);
+        let speed_xz = v_xz.length();
+        if speed_xz > 0.04 {
+            let achse = Vec3::Y.cross(v_xz).normalize_or_zero();
+            if achse.length_squared() > 0.5 {
+                let d_angle = (speed_xz * dt / prop.radius.max(0.1)) * prop.roll_faktor;
+                tf.rotate(Quat::from_axis_angle(achse, d_angle));
+            }
+        }
+    }
+
+    // 2. Elastische Prop-zu-Prop Kollisionen
+    let mut comb = props_q.iter_combinations_mut();
+    while let Some([(mut p1, mut tf1), (mut p2, mut tf2)]) = comb.fetch_next() {
+        let delta = tf2.translation - tf1.translation;
+        let dist = delta.length();
+        let sum_r = p1.radius + p2.radius;
+        if dist < sum_r && dist > 1e-4 {
+            let n = delta / dist;
+            let overlap = 0.5 * (sum_r - dist);
+            tf1.translation -= n * overlap;
+            tf2.translation += n * overlap;
+            let rel_v = p2.vel - p1.vel;
+            let vel_along_n = rel_v.dot(n);
+            if vel_along_n < 0.0 {
+                let e = (p1.restitution + p2.restitution) * 0.5;
+                let j = -(1.0 + e) * vel_along_n * 0.5;
+                p1.vel -= n * j;
+                p2.vel += n * j;
+            }
         }
     }
 }
