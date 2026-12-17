@@ -1,3 +1,4 @@
 *.class
 server/classes/
 client-bevy/fotos/
+dist/sounds/patrick.wav

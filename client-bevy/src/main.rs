@@ -54,7 +54,7 @@ fn main() {
             DefaultPlugins
                 .set(WindowPlugin {
                     primary_window: Some(Window {
-                        title: "TierheimPlus – Server wird gesucht …".to_owned(),
+                        title: "TierheimPlus – Lokal (List / Queue / Stack)".to_owned(),
                         resolution: (1280, 720).into(),
                         ..default()
                     }),

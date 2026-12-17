@@ -3,7 +3,7 @@ use bevy::prelude::*;
 use crate::{
     animationen::{
         AutobahnFahrzeug, KapustochkaKohl, NpcAtmen, NpcGlied, NpcKopf, PatrickKapustochka,
-        PflegerPatrouille, SchlagbaresTier,
+        PatrickLicht, PflegerPatrouille, SchlagbaresTier,
     },
     szene::SzeneBox,
     texturen::PbrMaterialBibliothek,
@@ -1077,7 +1077,12 @@ fn figuren_und_ambiente_spawnen(
                 ));
             }
         });
-    // Kleines Meme-Hinweisschild neben Patrick
+    // Aufgewertetes Meme-Hinweisschild neben Patrick + pulsierendes Tanz-Licht
+    let schild_orange = materialien.add(StandardMaterial {
+        base_color: Color::srgb_u8(232, 136, 48),
+        perceptual_roughness: 0.45,
+        ..default()
+    });
     commands.spawn((
         Mesh3d(teile.quader.clone()),
         MeshMaterial3d(holz_schild.clone()),
@@ -1086,7 +1091,27 @@ fn figuren_und_ambiente_spawnen(
     commands.spawn((
         Mesh3d(teile.quader.clone()),
         MeshMaterial3d(holz_schild),
-        Transform::from_xyz(5.6, 0.88, 13.0).with_scale(Vec3::new(0.85, 0.36, 0.06)),
+        Transform::from_xyz(5.6, 0.88, 13.0).with_scale(Vec3::new(0.92, 0.42, 0.06)),
+    ));
+    commands.spawn((
+        Mesh3d(teile.quader.clone()),
+        MeshMaterial3d(schild_orange),
+        Transform::from_xyz(5.6, 0.88, 13.035).with_scale(Vec3::new(0.84, 0.34, 0.02)),
+    ));
+    commands.spawn((
+        Mesh3d(teile.kugel.clone()),
+        MeshMaterial3d(kohl_aussen),
+        Transform::from_xyz(5.6, 0.88, 13.055).with_scale(Vec3::splat(0.22)),
+    ));
+    commands.spawn((
+        PatrickLicht,
+        PointLight {
+            color: Color::srgb_u8(152, 245, 118),
+            intensity: 4_500.0,
+            range: 6.5,
+            ..default()
+        },
+        Transform::from_xyz(4.5, 1.9, 13.0),
     ));
 
     // =========================================================================

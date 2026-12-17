@@ -81,6 +81,15 @@ pub struct KapustochkaKohl {
 }
 
 #[derive(Component)]
+pub struct PatrickLicht;
+
+#[derive(Component)]
+struct BonkStern {
+    timer: f32,
+    vel: Vec3,
+}
+
+#[derive(Component)]
 pub struct AutobahnFahrzeug {
     pub tempo: f32,
     pub richtung: f32,
@@ -132,6 +141,7 @@ impl Plugin for AnimationenPlugin {
                 hof_natur_animationen,
                 hintergrund_und_meme_animationen,
                 tier_schlagen_und_reaktion,
+                bonk_sterne_animieren,
             ),
         );
     }
@@ -262,9 +272,15 @@ fn hintergrund_und_meme_animationen(
     zeit: Res<Time>,
     mut kohl_q: Query<(&KapustochkaKohl, &mut Transform), Without<AutobahnFahrzeug>>,
     mut auto_q: Query<(&AutobahnFahrzeug, &mut Transform), Without<KapustochkaKohl>>,
+    mut pat_licht_q: Query<&mut PointLight, With<PatrickLicht>>,
 ) {
     let dt = zeit.delta_secs();
     let t = zeit.elapsed_secs();
+
+    let beat_puls = (t * 13.8).sin() * 0.5 + 0.5;
+    for mut light in &mut pat_licht_q {
+        light.intensity = 2_400.0 + beat_puls * 4_600.0;
+    }
 
     for (k, mut tf) in &mut kohl_q {
         tf.translation.y = k.basis_y + (t * 6.9).sin().abs() * 0.09;
@@ -289,14 +305,17 @@ fn hintergrund_und_meme_animationen(
 }
 
 fn tier_schlagen_und_reaktion(
+    mut commands: Commands,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materialien: ResMut<Assets<StandardMaterial>>,
     zeit: Res<Time>,
     tasten: Res<ButtonInput<KeyCode>>,
     maus: Res<ButtonInput<MouseButton>>,
     fotomodus: Res<FotomodusStatus>,
     cursor: Query<&CursorOptions, With<PrimaryWindow>>,
-    kamera: Query<&Transform, (With<SpielKamera>, Without<SchlagbaresTier>)>,
+    kamera: Query<&Transform, (With<SpielKamera>, Without<SchlagbaresTier>, Without<BonkStern>)>,
     mut feedback: ResMut<SchlagFeedback>,
-    mut tiere_q: Query<(&mut SchlagbaresTier, &mut Transform), Without<SpielKamera>>,
+    mut tiere_q: Query<(&mut SchlagbaresTier, &mut Transform), (Without<SpielKamera>, Without<BonkStern>)>,
 ) {
     let dt = zeit.delta_secs();
     let t = zeit.elapsed_secs();
@@ -337,7 +356,9 @@ fn tier_schlagen_und_reaktion(
             }
 
             if let Some(hit_idx) = best_idx {
-                if let Some((mut tier, _)) = tiere_q.iter_mut().nth(hit_idx) {
+                let mut hit_pos = None;
+                if let Some((mut tier, tf)) = tiere_q.iter_mut().nth(hit_idx) {
+                    hit_pos = Some(tf.translation + Vec3::Y * 0.55);
                     tier.treffer_timer = 0.85;
                     tier.treffer_anzahl += 1;
                     feedback.bonk_zaehler = feedback.bonk_zaehler.wrapping_add(1);
@@ -358,6 +379,24 @@ fn tier_schlagen_und_reaktion(
                         )
                     };
                     feedback.meldung = Some((msg, 2.8));
+                }
+                if let Some(pos) = hit_pos {
+                    let stern_mesh = meshes.add(Cuboid::new(0.14, 0.14, 0.14));
+                    let stern_mat = materialien.add(StandardMaterial {
+                        base_color: Color::srgb_u8(255, 192, 48),
+                        emissive: LinearRgba::rgb(4.5, 2.2, 0.2),
+                        ..default()
+                    });
+                    for k in 0..4 {
+                        let a = k as f32 * std::f32::consts::FRAC_PI_2 + 0.4;
+                        let vel = Vec3::new(a.cos() * 2.2, 2.4, a.sin() * 2.2);
+                        commands.spawn((
+                            BonkStern { timer: 0.45, vel },
+                            Mesh3d(stern_mesh.clone()),
+                            MeshMaterial3d(stern_mat.clone()),
+                            Transform::from_translation(pos),
+                        ));
+                    }
                 }
             }
         }
@@ -386,5 +425,26 @@ fn tier_schlagen_und_reaktion(
             tf.translation = tier.basis_pos + Vec3::new(bob_x, bounce, 0.0);
             tf.rotation = tier.basis_rot * Quat::from_euler(EulerRot::YXZ, twist_y, 0.0, sway_z);
         }
+    }
+}
+
+fn bonk_sterne_animieren(
+    mut commands: Commands,
+    zeit: Res<Time>,
+    mut q: Query<(Entity, &mut BonkStern, &mut Transform)>,
+) {
+    let dt = zeit.delta_secs();
+    for (ent, mut stern, mut tf) in &mut q {
+        stern.timer -= dt;
+        if stern.timer <= 0.0 {
+            commands.entity(ent).despawn();
+            continue;
+        }
+        stern.vel.y -= 5.2 * dt;
+        tf.translation += stern.vel * dt;
+        tf.rotate_y(dt * 11.0);
+        tf.rotate_x(dt * 7.0);
+        let s = (stern.timer / 0.45).clamp(0.1, 1.0);
+        tf.scale = Vec3::splat(s);
     }
 }

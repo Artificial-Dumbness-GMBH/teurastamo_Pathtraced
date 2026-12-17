@@ -357,12 +357,17 @@ fn pathtrace(@builtin(global_invocation_id) gid: vec3<u32>) {
 
         var throughput = vec3<f32>(1.0);
         var radiance = vec3<f32>(0.0);
+        let rd_primary = rd;
+        var first_t = -1.0;
 
         for (var bounce = 0; bounce < 4; bounce = bounce + 1) {
             let hit = trace_scene(ro, rd, INF);
             if (hit.box_idx == -1) {
                 radiance += throughput * eval_sky(rd, bounce == 0);
                 break;
+            }
+            if (bounce == 0) {
+                first_t = hit.t;
             }
 
             let hit_p = ro + rd * hit.t;
@@ -447,6 +452,11 @@ fn pathtrace(@builtin(global_invocation_id) gid: vec3<u32>) {
                 }
                 throughput /= p_surv;
             }
+        }
+
+        if (first_t > 45.0) {
+            let fog_t = clamp((first_t - 45.0) / 165.0, 0.0, 0.50);
+            radiance = mix(radiance, eval_sky(rd_primary, false), fog_t);
         }
 
         prev += radiance;

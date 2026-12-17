@@ -441,6 +441,11 @@ fn shade_raytracing(ro_in: vec3<f32>, rd_in: vec3<f32>, rng: ptr<function, u32>)
         }
     }
 
+    if (hit.t > 45.0) {
+        let fog_t = clamp((hit.t - 45.0) / 165.0, 0.0, 0.52);
+        rad = mix(rad, eval_sky(rd_in, false), fog_t);
+    }
+
     return vec4<f32>(rad, hit.t);
 }
 
@@ -521,6 +526,11 @@ fn shade_pathtracing(ro_in: vec3<f32>, rd_in: vec3<f32>, rng: ptr<function, u32>
             rd = l;
         }
         ro = hit_p + n_geo * 0.004;
+    }
+
+    if (first_t > 45.0) {
+        let fog_t = clamp((first_t - 45.0) / 165.0, 0.0, 0.52);
+        radiance = mix(radiance, eval_sky(rd_in, false), fog_t);
     }
 
     return vec4<f32>(radiance, first_t);
